@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {ArrowRight} from 'lucide-react';
 import {phoneSignInSettings,signInWithPhone,verifyPhoneCode} from '../lib/account-client';
-import {defaultCountry,normalizePhone} from '../lib/phone';
+import {defaultCountry,normalizePhone,whatsAppSignIn} from '../lib/phone';
 import {phoneSignInCopy} from '../lib/phone-sign-in-copy';
 import type {CountryCode} from 'libphonenumber-js/min';
 import type {Story} from '../lib/story';
@@ -74,7 +74,10 @@ export function PhoneSignIn({language,disabled,onPrepareSignIn,onPending}:{langu
    <p>{c.help}</p>
    <PhoneField language={language} country={country} onCountry={setCountry} phone={phone} onPhone={setPhone} countryLabel={c.country} phoneLabel={c.phone} disabled={disabled||!!busy} idPrefix="phone-sign-in"/>
    <button className="secondary wide" disabled={disabled||!!busy||!!retrySeconds}>{busy==='send'?c.sending:retrySeconds?`${c.wait} ${retrySeconds} ${c.seconds}`:channel==='sms'?c.send:c.sendWhatsapp}</button>
-   <button type="button" className="text-button phone-channel-toggle" disabled={disabled||!!busy} onClick={()=>setChannel(channel==='sms'?'whatsapp':'sms')}>{channel==='sms'?c.whatsapp:c.backToSms}</button>
+   {/* WhatsApp is its own build-time flag (lib/phone.ts): with the flag off the
+       toggle disappears entirely and the channel stays 'sms' — no dead UI, no
+       whatsapp-channel requests. */}
+   {whatsAppSignIn&&<button type="button" className="text-button phone-channel-toggle" disabled={disabled||!!busy} onClick={()=>setChannel(channel==='sms'?'whatsapp':'sms')}>{channel==='sms'?c.whatsapp:c.backToSms}</button>}
   </form>:<>
    <div role="status" className="email-code-notice"><strong>{c.sent}</strong><p>{c.sentTo} <b>{sentTo}</b> {sentChannel==='sms'?c.viaSms:c.viaWhatsapp}.</p><p>{c.inbox}</p></div>
    <form onSubmit={e=>{e.preventDefault();void run('verify');}}><label>{c.code}<input autoFocus type="text" inputMode="numeric" autoComplete="one-time-code" spellCheck={false} required pattern="[0-9 ]{6,10}" minLength={6} maxLength={10} aria-invalid={!!error} aria-describedby={error?'phone-sign-in-error':undefined} disabled={disabled||!!busy} value={code} onChange={e=>setCode(e.target.value.replace(/[^0-9 ]/g,''))}/></label><button className="primary wide" disabled={disabled||!!busy||code.replace(/\s/g,'').length<6}>{busy==='verify'?c.verifying:c.verify}<ArrowRight size={18}/></button></form>

@@ -7,6 +7,8 @@
 //   3. The null-email paths: phone-only accounts carry no email, the account
 //      payload maps them safely, and Stripe checkout omits customer_email.
 //   4. en/zh/es copy parity for both new copy modules.
+//   5. The WhatsApp build-time flag: unset/empty hides the toggle entirely
+//      (phone sign-in itself still offered); only an affirmative value shows it.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 
@@ -164,9 +166,10 @@ await server.createCheckoutSession(env,PHONE_ONLY_USER.id,'buyer@example.test','
 assert.equal(stripeCalls[1].get('customer_email'),'buyer@example.test','an emailed owner still passes customer_email');
 
 // Two standalone bundles (no splitting: the copy modules share no runtime
-// imports, only the erased Language type).
-async function bundleModule(entry){
- const result=await build({entryPoints:[entry],bundle:true,write:false,platform:'node',format:'esm'});
+// imports, only the erased Language type). Extra esbuild options (jsx, define)
+// let callers compile app components with build-time flags baked in.
+async function bundleModule(entry,opts={}){
+ const result=await build({entryPoints:[entry],bundle:true,write:false,platform:'node',format:'esm',...opts});
  return import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64'));
 }
 const {phoneSignInCopy}=await bundleModule('lib/phone-sign-in-copy.ts');
@@ -183,6 +186,46 @@ for(const key of Object.keys(billingPhoneCopy.en)){
  for(const language of ['zh','es'])assert.ok(billingPhoneCopy[language][key],`billingPhoneCopy.${key} exists in ${language}`);
 }
 
+// ---- 4. WhatsApp build-time flag (founder revision) -------------------------
+// The flag is compiled in by scripts/bundle.mjs; unset or empty must hide the
+// WhatsApp toggle entirely while the phone option itself stays offered.
+const {whatsAppSignInEnabled}=await bundleModule('lib/phone.ts');
+assert.equal(whatsAppSignInEnabled(undefined),false,'flag unset → WhatsApp off');
+assert.equal(whatsAppSignInEnabled(''),false,'flag empty → WhatsApp off');
+assert.equal(whatsAppSignInEnabled('off'),false,'flag not affirmative → WhatsApp off');
+assert.equal(whatsAppSignInEnabled('false'),false,'flag false → WhatsApp off');
+assert.equal(whatsAppSignInEnabled('on'),true,'flag on → WhatsApp on');
+assert.equal(whatsAppSignInEnabled(' TRUE '),true,'flag accepts true, any case/spacing');
+assert.equal(whatsAppSignInEnabled('1'),true,'flag accepts 1');
+
+// Render the actual entry screen with the flag compiled in — two bundles,
+// exactly like two builds. Off: no toggle, no WhatsApp copy, SMS channel only;
+// the phone option itself still renders. React is external and the bundle is
+// imported from a temp file inside the repo so the component shares ONE react
+// instance with react-test-renderer (a data: URL cannot resolve bare imports).
+import fs from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
+const React=(await import('react')).default;
+const {default:TestRenderer}=await import('react-test-renderer');
+async function renderPhoneEntry(flag){
+ const tmp=`.tmp-phone-check-${flag||'off'}.mjs`;
+ await build({entryPoints:['app/phone-sign-in.tsx'],bundle:true,write:true,outfile:tmp,platform:'node',format:'esm',jsx:'automatic',external:['react','react-dom','lucide-react'],define:{'process.env.NODE_ENV':'"production"','process.env.STORYPRESS_WHATSAPP_SIGN_IN':JSON.stringify(flag)}});
+ try{
+  const mod=await import(pathToFileURL(tmp).href);
+  const renderer=TestRenderer.create(React.createElement(mod.PhoneSignIn,{language:'en',disabled:false,onPrepareSignIn:()=>()=>{},onPending:()=>{}}));
+  const tree=JSON.stringify(renderer.toJSON());
+  renderer.unmount();
+  return tree;
+ }finally{await fs.unlink(tmp).catch(()=>{});}
+}
+const flagOffTree=await renderPhoneEntry('');
+assert.ok(flagOffTree.includes('Continue with phone'),'flag unset → phone sign-in still offered');
+assert.ok(!flagOffTree.includes('phone-channel-toggle'),'flag unset → no WhatsApp toggle rendered');
+assert.ok(!flagOffTree.includes('Send by WhatsApp instead'),'flag unset → no WhatsApp copy');
+const flagOnTree=await renderPhoneEntry('on');
+assert.ok(flagOnTree.includes('phone-channel-toggle'),'flag on → WhatsApp toggle present');
+assert.ok(flagOnTree.includes('Send by WhatsApp instead'),'flag on → WhatsApp toggle copy');
+
 account.dispose();
-console.log('Passed: E.164 normalization across all brief markets, invalid-number refusals, locale-driven country defaults, masked display, hidden-when-disabled (no provider / no SMS provider / settings failure), OTP + verify request shapes, phone-only account mapping, phone-change and receipts-email requests, Stripe checkout without customer_email for phone-only owners, and en/zh/es copy parity. Provider and Stripe fully mocked; no SMS or email sent.');
+console.log('Passed: E.164 normalization across all brief markets, invalid-number refusals, locale-driven country defaults, masked display, hidden-when-disabled (no provider / no SMS provider / settings failure), OTP + verify request shapes, phone-only account mapping, phone-change and receipts-email requests, Stripe checkout without customer_email for phone-only owners, en/zh/es copy parity, and the WhatsApp build-time flag (unset/empty hides the toggle with phone sign-in still offered; on shows it). Provider and Stripe fully mocked; no SMS or email sent.');
 

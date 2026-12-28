@@ -98,3 +98,12 @@ export function maskPhone(e164:string):string{
  for(let index=body.length;index>0;index-=4)groups.unshift(body.slice(Math.max(0,index-4),index));
  return `+${parsed.countryCallingCode} ${groups.join(' ')}`;
 }
+
+// Build-time public flag gating WhatsApp delivery (scripts/bundle.mjs inlines
+// process.env.STORYPRESS_WHATSAPP_SIGN_IN into the client bundle). Unset or
+// empty means off: WhatsApp ships hidden until the founder's WhatsApp Business
+// sender exists (Meta business verification) and the variable is set at build.
+export function whatsAppSignInEnabled(value:string|undefined):boolean{
+ return ['on','true','1'].includes((value??'').trim().toLowerCase());
+}
+export const whatsAppSignIn=whatsAppSignInEnabled(process.env.STORYPRESS_WHATSAPP_SIGN_IN);
