@@ -21,7 +21,10 @@ export async function identity(request:Request,env:Bindings){
   const response=await fetch(`${supabase(env)}/auth/v1/user`,{headers:{apikey:env.SUPABASE_PUBLISHABLE_KEY!,Authorization:bearer},signal:AbortSignal.timeout(10000)});
   firstByte();
   if(!response.ok)return null;
-  const user=await response.json() as {id?:string;email?:string};return user.id&&z.string().uuid().safeParse(user.id).success?{id:user.id,email:user.email||''}:null;
+  // phone: a phone-only owner (founder decision Dec 28) has no email — the
+  // '' placeholders must never reach Stripe (billing.ts guards customer_email)
+  // or a render.
+  const user=await response.json() as {id?:string;email?:string;phone?:string};return user.id&&z.string().uuid().safeParse(user.id).success?{id:user.id,email:user.email||'',phone:user.phone||''}:null;
  });
 }
 export async function owner(request:Request,env:Bindings){const user=await identity(request,env);if(!user)throw new ServiceError('Sign in to use AI or save your stories. You can still explore the sample.',401);return user.id;}

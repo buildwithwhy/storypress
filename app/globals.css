@@ -247,3 +247,15 @@
 .pack-options .secondary{flex:1 1 180px}
 .billing-legal-links{display:flex;gap:18px;flex-wrap:wrap}
 .page-sign-in{margin-top:60px}
+
+/* Phone sign-in (founder decision Dec 28): the country picker + number input
+   pair, and the SMS/WhatsApp channel toggle. The component renders with the
+   .email-sign-in class too, so it shares those layout rules. */
+.phone-input-row{display:grid;grid-template-columns:minmax(130px,auto) minmax(0,1fr);gap:8px;margin-top:12px}
+.phone-country{padding:12px 8px;border:1px solid #bdc7b7;border-radius:6px;background:#fffdf6;font:inherit;font-size:14px;min-width:0;max-width:230px;text-overflow:ellipsis}
+.phone-input-row input{padding:13px;border:1px solid #bdc7b7;border-radius:6px;background:#fffdf6;font:inherit;font-size:16px;min-width:0;width:100%;box-sizing:border-box}
+.phone-channel-toggle{display:block;margin-top:8px;font-size:14px}
+.account-phone-actions{display:flex;flex-wrap:wrap;gap:6px 18px;margin:8px 0 12px}
+.account-phone-manager .account-email{margin:0 0 10px}
+.account-phone-manager form{margin-top:10px;display:grid;gap:4px;max-width:440px}
+@media(max-width:400px){.phone-input-row{grid-template-columns:1fr}.phone-country{max-width:none}}

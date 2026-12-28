@@ -97,11 +97,11 @@ export const legalCopy: Record<Story['language'], LegalCopy> = {
       },
       privacy: {
         title: 'Privacy Notice',
-        updated: 'Last updated 22 November 2026',
+        updated: 'Last updated 28 December 2026',
         intro: 'This notice explains what Once & Ours collects, where it lives, who helps us process it, and the rights you have under UK GDPR. Once & Ours is operated by HOPPERLACE LTD (company number 16532585, 71-75 Shelton Street, Covent Garden, London WC2H 9JQ). Contact: yuyu@hopperlace.ai.',
         sections: [
           {heading: 'What we collect', paragraphs: [
-            'Your account details: the email address you sign in with (by email code or Google) and the identifiers your sign-in provider returns.',
+            'Your account details: the email address or phone number you sign in with (by email code, phone code, or Google) and the identifiers your sign-in provider returns. If you sign in with a phone number, you may never add an email address — your account simply has none.',
             'Your stories: the words of your interview, your edited keepsake text, its translations, and your choices of artwork — saved as private story data in your account.',
             'Photographs: if you add one, your photo is stored inside that private story data. It is not placed in a separate public storage area.',
             'Voice recordings: when you record or dictate an answer, the audio is processed to turn it into text. The original recording stays on your own device, in your browser, and raw audio is never uploaded to our database. Only the transcribed words are saved with your story.',
@@ -114,8 +114,8 @@ export const legalCopy: Record<Story['language'], LegalCopy> = {
             'The AI features — interviewing, transcription of recordings, translation, photo interpretation, research planning, writing assistance, and illustration — send just the material needed for that step to our AI providers. Google (Gemini, via Google Cloud Vertex AI or AI Studio) handles most tasks; for stories told in Chinese, text generation can route to Qwen through OpenRouter; optional historical research uses Nimble to find public web sources. Photographs are sent for interpretation only when you choose to use that feature. Illustrations are AI-generated and always labelled as illustration.',
             'Nimble is a third-party processor that carries out this historical-research step on our instructions; it is the discovery provider in use today.',
           ]},
-          {heading: 'Payments and email delivery', paragraphs: [
-            'Payments and subscriptions are handled by Stripe. Your card details go to Stripe, not to us — we keep only your plan state and the identifiers Stripe needs to recognise your subscription. Sign-in codes are delivered by email through Supabase Auth using Resend as the sending service.',
+          {heading: 'Payments and how codes are delivered', paragraphs: [
+            'Payments and subscriptions are handled by Stripe. Your card details go to Stripe, not to us — we keep only your plan state and the identifiers Stripe needs to recognise your subscription. Sign-in codes are delivered by email through Supabase Auth using Resend as the sending service. If you sign in with a phone number, your code is delivered by SMS or WhatsApp through Twilio, and your phone number is used only to sign you in — never for marketing.',
           ]},
           {heading: 'Retention and deletion', paragraphs: [
             'Your stories and photographs are kept until you or the law ask us to remove them. Deleting a story from My stories removes it and its photograph. Deleting your account removes your stories, photographs, and account data.',
@@ -205,11 +205,11 @@ export const legalCopy: Record<Story['language'], LegalCopy> = {
       },
       privacy: {
         title: '隐私声明',
-        updated: '最后更新于2026年11月22日',
+        updated: '最后更新于2026年12月28日',
         intro: '本声明说明 Once & Ours 收集哪些信息、存放于何处、由哪些服务方协助处理，以及你依英国 GDPR 享有的权利。Once & Ours 由 HOPPERLACE LTD 运营（公司注册号 16532585，注册办事处：71-75 Shelton Street, Covent Garden, London WC2H 9JQ）。联系方式：yuyu@hopperlace.ai。',
         sections: [
           {heading: '我们收集什么', paragraphs: [
-            '账户信息：你登录所用的邮箱地址（邮箱验证码或 Google），以及登录服务方返回的标识符。',
+            '账户信息：你登录所用的邮箱地址或手机号（邮箱验证码、手机验证码或 Google），以及登录服务方返回的标识符。若你以手机号登录，也可以始终不添加邮箱——账户中即没有邮箱。',
             '你的故事：访谈中的文字、你编辑后的纪念作品文本、译文及插图选择——作为私人故事数据保存在你的账户中。',
             '照片：如你添加照片，照片将保存在该私人故事数据之内，不会放入单独的公开存储区。',
             '语音录音：当你录制或口述回答时，音频经处理转为文字。原始录音只保存在你自己的设备（浏览器）中，原始音频绝不上传至我们的数据库。与故事一同保存的只有转写出的文字。',
@@ -222,8 +222,8 @@ export const legalCopy: Record<Story['language'], LegalCopy> = {
             'AI 功能——访谈、录音转写、翻译、照片解读、检索规划、写作辅助和插图——仅将该步骤所需的材料发送给我们的 AI 服务商。大部分任务由 Google（Gemini，经 Google Cloud Vertex AI 或 AI Studio）处理；以中文讲述的故事，文字生成可经 OpenRouter 路由至 Qwen；可选的历史背景检索使用 Nimble 查找公开网页资料。照片仅在你选择使用该功能时才会被发送用于解读。插图为 AI 生成，并始终标注为插图。',
             'Nimble 是第三方服务方，受我们委托执行历史背景检索这一步骤；它是当前在用的检索服务提供方。',
           ]},
-          {heading: '支付与邮件送达', paragraphs: [
-            '支付与订阅由 Stripe 处理。你的银行卡信息发送给 Stripe 而非我们——我们只保存你的方案状态以及 Stripe 识别订阅所需的标识符。登录验证码通过 Supabase Auth 经 Resend 发送。',
+          {heading: '支付与验证码的送达方式', paragraphs: [
+            '支付与订阅由 Stripe 处理。你的银行卡信息发送给 Stripe 而非我们——我们只保存你的方案状态以及 Stripe 识别订阅所需的标识符。登录验证码通过 Supabase Auth 经 Resend 发送。若你以手机号登录，验证码将通过 Twilio 以短信或 WhatsApp 送达；你的手机号仅用于登录，绝不用于营销。',
           ]},
           {heading: '保留与删除', paragraphs: [
             '你的故事和照片会一直保留，直到你或法律要求我们删除。在"我的故事"中删除故事即会连同其照片一并删除。删除账户将删除你的故事、照片和账户数据。',
@@ -313,11 +313,11 @@ export const legalCopy: Record<Story['language'], LegalCopy> = {
       },
       privacy: {
         title: 'Aviso de privacidad',
-        updated: 'Última actualización: 22 de noviembre de 2026',
+        updated: 'Última actualización: 28 de diciembre de 2026',
         intro: 'Este aviso explica qué recoge Once & Ours, dónde se guarda, quién nos ayuda a tratarlo y qué derechos tienes conforme al RGPD del Reino Unido. Once & Ours es operado por HOPPERLACE LTD (número de compañía 16532585, 71-75 Shelton Street, Covent Garden, London WC2H 9JQ). Contacto: yuyu@hopperlace.ai.',
         sections: [
           {heading: 'Qué recogemos', paragraphs: [
-            'Los datos de tu cuenta: la dirección de correo con la que inicias sesión (por código o con Google) y los identificadores que devuelve tu proveedor de inicio de sesión.',
+            'Los datos de tu cuenta: la dirección de correo o el número de teléfono con el que inicias sesión (por código de correo, código de teléfono o con Google) y los identificadores que devuelve tu proveedor de inicio de sesión. Si inicias sesión con un número de teléfono, puedes no añadir nunca un correo —tu cuenta simplemente no tiene—.',
             'Tus historias: las palabras de la entrevista, el texto editado de tu recuerdo, sus traducciones y tus elecciones de ilustración —guardadas como datos privados de historia en tu cuenta.',
             'Las fotografías: si añades una, tu foto se guarda dentro de esos datos privados de historia. No se coloca en un área de almacenamiento público separada.',
             'Las grabaciones de voz: cuando grabas o dictas una respuesta, el audio se procesa para convertirlo en texto. La grabación original se queda en tu propio dispositivo, en tu navegador, y el audio en bruto nunca se sube a nuestra base de datos. Solo se guardan con tu historia las palabras transcritas.',
@@ -371,3 +371,4 @@ export const legalCopy: Record<Story['language'], LegalCopy> = {
     },
   },
 };
+

@@ -44,7 +44,10 @@ function priceFor(env:Bindings,mode:'subscription'|'payment',plan:'monthly'|'ann
  return price.trim();
 }
 
-async function createCheckoutSession(env:Bindings,userId:string,email:string,mode:'subscription'|'payment',plan:'monthly'|'annual'|'pack30'|'pack100',language:'en'|'zh'|'es',origin:string){
+// Exported for the phone-sign-in check (scripts/check-phone-sign-in.mjs): the
+// phone-only-owner rule — no customer_email on the session — is verified here
+// rather than only inferred through the API surface.
+export async function createCheckoutSession(env:Bindings,userId:string,email:string,mode:'subscription'|'payment',plan:'monthly'|'annual'|'pack30'|'pack100',language:'en'|'zh'|'es',origin:string){
  // Stripe accepts form-encoded parameters; no stripe-node SDK — the worker
  // bundle targets platform:'browser'. allow_promotion_codes lets the
  // operator's Stripe-side promotion codes (e.g. friends-and-family) apply at
@@ -58,7 +61,11 @@ async function createCheckoutSession(env:Bindings,userId:string,email:string,mod
  // (never new legal wording), and `locale` renders the hosted page in the
  // buyer's app language (en/zh/es).
  const form=new URLSearchParams({mode,'line_items[0][price]':priceFor(env,mode,plan),'line_items[0][quantity]':'1',allow_promotion_codes:'true',success_url:`${origin}/?billing_checkout={CHECKOUT_SESSION_ID}`,cancel_url:origin+'/',client_reference_id:userId,'metadata[userId]':userId,'consent_collection[terms_of_service]':'required','custom_text[terms_of_service_acceptance][message]':legalCopy[language].checkoutConsentLabel,locale:language});
- if(email)form.set('customer_email',email);
+ // A phone-only owner (founder decision Dec 28) has no email: omit
+ // customer_email entirely rather than pass an empty string (Stripe rejects
+ // it). Hosted Checkout then collects the buyer's email itself — and email
+ // receipts still work, addressed to whatever the buyer enters there.
+ if(email&&email.includes('@'))form.set('customer_email',email);
  const response=await fetch(`${STRIPE_API}/v1/checkout/sessions`,{method:'POST',headers:{Authorization:`Bearer ${env.STRIPE_SECRET_KEY!}`,'Content-Type':'application/x-www-form-urlencoded'},body:form.toString(),signal:AbortSignal.timeout(15000)});
  const session=await response.json().catch(()=>null) as {url?:string}|null;
  if(!response.ok||!session?.url)throw new ServiceError('Payment could not be started. Please try again shortly.',502);
