@@ -1,7 +1,7 @@
 // Growth engine, browser side (docs/GROWTH-ENGINE.md). Loads the engine's
-// first-party SDK (growth.hopperlace.ai/sdk.js) and reports four funnel steps:
+// first-party SDK (growth.hopperlace.ai/sdk.js) and reports these funnel steps:
 // landing_view (the SDK's own automatic view on an entry page), signup,
-// story_completed and checkout_opened. Money events never come from here —
+// story_signin_required, story_started, story_completed and checkout_opened. Money events never come from here —
 // purchase and renewal are sent server-side from verified Stripe webhooks
 // (server/growth.ts).
 //
@@ -20,7 +20,7 @@ export const GROWTH_CLIENT_ID='once-and-ours';
 export const ATTRIBUTION_KEYS=['utm_source','utm_medium','utm_campaign','utm_content','utm_term','utm_id','platform','placement'] as const;
 export type AttributionKey=typeof ATTRIBUTION_KEYS[number];
 export type Attribution=Partial<Record<AttributionKey,string>>;
-export type GrowthStep='signup'|'story_completed'|'checkout_opened';
+export type GrowthStep='signup'|'story_signin_required'|'story_started'|'story_completed'|'checkout_opened';
 
 declare global { interface Window { growth?:{track:(stage:string,step?:string|null,extra?:Record<string,unknown>)=>void} } }
 
@@ -117,18 +117,21 @@ function loadSdk():Promise<boolean>{
  return loader;
 }
 
-// Once per step per tab per day: the engine counts events, so a re-render or
-// a second story the same day must not inflate the funnel.
+// A start is already gated by the first accepted turn in the draft.
+// Other steps use the existing tab/day window. The memory set also
+// covers repeat attempts when session storage is unavailable.
+const seenToday=new Set<string>();
 function firstToday(step:GrowthStep):boolean{
  const storage=session();
- if(!storage)return true;
  const key=`growth.once.${step}.${new Date().toISOString().slice(0,10)}`;
- try{if(storage.getItem(key))return false;storage.setItem(key,'1');}catch{/* storage refused: send anyway */}
+ if(seenToday.has(key))return false;
+ seenToday.add(key);
+ try{if(storage?.getItem(key))return false;storage?.setItem(key,'1');}catch{/* best effort in memory */}
  return true;
 }
 
 function send(step:GrowthStep){
- if(!firstToday(step))return;
+ if(step!=='story_started'&&!firstToday(step))return;
  // The engine maps the client's step name through its stage_map; the step
  // is passed explicitly because the SDK sends a missing step as null.
  void loadSdk().then(ok=>{if(ok)try{window.growth?.track(step,step);}catch{/* never break the app */}});

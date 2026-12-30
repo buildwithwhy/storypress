@@ -27,6 +27,7 @@ import { interviewCopy } from "../lib/interview-copy";
 
 import {setupAccount,accountHeaders,accountRequest,signOut,type AccountConfig} from "../lib/account-client";
 import {configureGrowth,trackGrowth} from "../lib/growth";
+import {initialAttempt,markInput,takeStart} from "../lib/story-start";
 import {Sharing} from "./sharing";
 import {HeaderAccount} from "./header-account";
 import {PricingPanel} from "./pricing";
@@ -224,6 +225,9 @@ function Storypress({account,flushDraft,patchBilling}:{account:AccountConfig;flu
  const sc=saveCopy[story.language];
  const sample = sampleEditions[story.language];
  const words = originalWords(story);
+ useEffect(()=>{
+  if(takeStart({sample:story.sample,turns:story.turns}))trackGrowth('story_started');
+ },[story.sample,story.turns]);
  const wordCount = words.join(" ").split(/\s+/).filter(Boolean).length;
  const patch = (value: Partial<Story>) => setStory(s => ({ ...s, ...value }));
  const draftState=useRef({story,input,saved,stage,mode,ready,storageKey});
@@ -406,7 +410,7 @@ function Storypress({account,flushDraft,patchBilling}:{account:AccountConfig;flu
  // or sign-in side effects; the interactive canUseAi keeps them — a button
  // click explains itself, a first-visit auto-run stays silent.
  function aiEligible(){return !account.sampleOnly&&!story.sample&&!(account.supabase&&!account.user);}
- function canUseAi(){if(account.sampleOnly){setShowSample(true);return false;}if(story.sample){setError(f.sample);return false;}if(account.supabase&&!account.user){setShowAccount(true);setError(f.signin);return false;}return true;}
+ function canUseAi(firstAttempt=false){if(account.sampleOnly){setShowSample(true);return false;}if(story.sample){setError(f.sample);return false;}if(account.supabase&&!account.user){if(firstAttempt)trackGrowth("story_signin_required");setShowAccount(true);setError(f.signin);return false;}return true;}
  async function nextQuestion(next:Story){
   if(next.sample)throw new Error(flowCopy[next.language].sample);
   interviewRequest.current?.abort();const controller=new AbortController();interviewRequest.current=controller;setStreamingQuestion('');
@@ -436,12 +440,12 @@ function Storypress({account,flushDraft,patchBilling}:{account:AccountConfig;flu
   }finally{if(interviewRequest.current===controller){interviewRequest.current=null;setStreamingQuestion('');}}
  }
  async function send(value = input.trim()) {
-  if (!value.trim() || submitting.current || !canUseAi()) return;
+  if (!value.trim() || submitting.current || !canUseAi(initialAttempt(latest.current.story,value))) return;
   const current = latest.current.story;
   if (current.turns.length > 57) { setError(v.maxTurns); return; }
   submitting.current = true; voice.current?.cancel();
   const id = ++requestId.current;
-  const next: Story = { ...current, draft: "", approved: false, paper: undefined, turns: [...current.turns, { role: "user", text: value.trim() }] };
+  const next: Story = { ...current, draft: "", approved: false, paper: undefined, turns: [...current.turns, markInput({ role: "user" as const, text: value.trim() })] };
   setStory(next); setInput(""); setReviewing(false); setShowText(false); setBusy(v.thinking); setError(""); setReplyError('');
   try { const q = await nextQuestion(next); if (id !== requestId.current) return; setStory(s=>({ ...s, researchSuggestion:q.researchSuggestion,researchQueries:[...new Set([...(s.researchQueries||[]),...q.researchQueries])].slice(-60), turns: [...next.turns, { role: "assistant", text: q.text }] })); }
   catch(e) { if (id !== requestId.current || (e as Error).name === 'AbortError') return; setReplyError(replyProblemText(e, latest.current.story.language)); }
@@ -560,8 +564,8 @@ function Storypress({account,flushDraft,patchBilling}:{account:AccountConfig;flu
  function updateSource(id: string, value: Partial<Source>) { patch({ sources: story.sources.map(s => s.id === id ? { ...s, ...value } : s), approved: false }); }
  function exploreSource(source: Source) { if(story.turns.length>57){setError(v.maxTurns);return;}patch({ turns: [...story.turns, { role: "assistant", text: source.question }] }); navigate("tell"); }
  async function makePaper() {
-  if(interactionBusy||(!words.length&&!input.trim())||(!story.sample&&!canUseAi()))return;
-  const next:Story=input.trim()?{...story,turns:[...story.turns,{role:'user',text:input.trim()}],draft:'',approved:false}:story;
+  if(interactionBusy||(!words.length&&!input.trim())||(!story.sample&&!canUseAi(initialAttempt(story,input))))return;
+  const next:Story=input.trim()?{...story,turns:[...story.turns,markInput({role:'user' as const,text:input.trim()})],draft:'',approved:false}:story;
   if(next.turns.length>60){setError(v.maxTurns);return;}
   voice.current?.cancel();setStory(next);setInput('');setBusy(d.makeProgress.title);setError('');if(!next.sample)setMakePhase('writing');
   try{const paper=next.sample?{...sample.paper,paragraphs:[...sample.paper.paragraphs,...originalWords(next).slice(1)]}:(await callApi('write',next)).paper;patch({paper,paperLanguage:next.language,translation:undefined,approved:true});navigate('paper');if(!next.sample)setMakePhase('layingOut');if(!next.sample)trackGrowth('story_completed');}
@@ -781,7 +785,7 @@ function Storypress({account,flushDraft,patchBilling}:{account:AccountConfig;flu
   {showSample&&<SamplePreview language={story.language} onClose={()=>setShowSample(false)}><FormatPicker story={{...createSampleStory(story.language),presentation:{version:1,format:sampleFormat}}} onChange={setSampleFormat}/><KeepsakeView story={{...createSampleStory(story.language),paper:sample.paper,sources:[{...sample.source,selected:true}],presentation:{version:1,format:sampleFormat}}}/></SamplePreview>}
   {stage === "tell" && <main className={`workspace interview-${mode}`}><section className="conversation">
    {modePicker()}
-   {mode==='voice'&&services.liveVoice&&<LiveInterview story={story} grant={()=>callApi('live',latest.current.story,undefined,undefined,undefined,undefined,undefined,{pacing:{quickTurns:pacing.current}})} onPacing={value=>{pacing.current=value;}} onActive={setLiveActive} onRecording={blob=>captureRecording(blob,story.recordingCollectionId)} onTurn={turn=>setStory(s=>s.turns.length>=60?s:{...s,approved:false,paper:undefined,turns:[...s.turns,turn]})}/>}
+   {mode==='voice'&&services.liveVoice&&<LiveInterview story={story} grant={()=>callApi('live',latest.current.story,undefined,undefined,undefined,undefined,undefined,{pacing:{quickTurns:pacing.current}})} onPacing={value=>{pacing.current=value;}} onActive={setLiveActive} onRecording={blob=>captureRecording(blob,story.recordingCollectionId)} onTurn={turn=>{markInput(turn);setStory(s=>s.turns.length>=60?s:{...s,approved:false,paper:undefined,turns:[...s.turns,turn]});}}/>}
 
    <p className="interview-introduction">{mode === "voice" ? (services.liveVoice?"":v.help) : mode === "dictate" ? v.dictateHelp : v.typeHelp}</p>
    <PhotoStory story={story} disabled={interactionBusy||correcting} canAnalyse={!!account.user} canSearch={services.nimble} onChoose={choosePhoto} onRemove={()=>patch({photo:undefined,photoCaption:undefined,photoAnalysis:undefined,artwork:story.artwork==='generated'?'generated':undefined,approved:false})} onCaption={text=>patch({photoCaption:text,approved:false})} onAnalyse={()=>void photoQuestion()} onAsk={analysis=>void photoQuestion(analysis)} onSearch={query=>void discover(query)} onSignIn={()=>setShowAccount(true)}/>

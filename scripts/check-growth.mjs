@@ -57,7 +57,7 @@ function findPersonalFields(value,path='$'){
 }
 // The envelope rules the engine applies to a webhook money event, against
 // clients/once-and-ours.json's stage_map.
-const STAGE_MAP={landing_view:'view',signup:'start',story_completed:'activate',checkout_opened:'checkout',purchase:'purchase',renewal:'repeat'};
+const STAGE_MAP={landing_view:'view',signup:'custom',story_signin_required:'custom',story_started:'start',story_completed:'activate',checkout_opened:'checkout',purchase:'purchase',renewal:'repeat'};
 const CORE=['view','start','activate','checkout','purchase','repeat','custom'];
 function assertEngineAccepts(batch){
  assert.ok(Array.isArray(batch)&&batch.length>=1&&batch.length<=100,'a batch of 1..100 events');

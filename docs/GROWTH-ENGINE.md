@@ -10,14 +10,19 @@ variables below herself. Removing them and redeploying turns it off again.
 | Step | Engine stage | Where it fires | Sent by |
 | --- | --- | --- | --- |
 | `landing_view` | view | The SDK's own automatic view, when a visitor lands on `/` or `/pricing` (a fresh landing, not a return from Stripe, Google or an email sign-in link) | Browser SDK |
-| `signup` | start | An account's first sign-in (`lib/account-client.ts`: page load after a Google or email-link return, or the in-page email code) | Browser SDK |
+| `story_started` | start | First accepted nonblank narrator turn in a non-sample draft, including direct generation and live speech | Browser SDK |
+| `story_signin_required` | custom | An initial nonblank submission encounters the sign-in gate | Browser SDK |
+| `signup` | custom | An account's first sign-in (`lib/account-client.ts`: page load after a Google or email-link return, or the in-page email code) | Browser SDK |
 | `story_completed` | activate | A newspaper is written from the narrator's own words (not the sample) (`app/storypress.tsx`, `makePaper`) | Browser SDK |
 | `checkout_opened` | checkout | Stripe has created the Checkout Session, just before the redirect (`lib/billing-client.ts`, `startCheckout`) | Browser SDK |
 | `purchase` | purchase | Verified webhook: the first subscription checkout, or an account's first story pack | Server (`server/growth.ts`) |
 | `renewal` | repeat | Verified webhook: `invoice.paid` with `billing_reason=subscription_cycle`, or a second (or later) story pack | Server (`server/growth.ts`) |
 
-Browser steps are sent at most once per step, per tab, per day, so re-renders
-and a second story on the same day do not inflate the counts.
+Starts count drafts. Restoring a draft, retrying a question or signing in does
+not itself create a start. Other explicit browser steps retain best-effort
+tab/day suppression. Counts have different units. Never infer a user conversion
+rate from these totals. Update the growth stage map first, verify both sides
+in staging and mark the reporting cutover. Keep older signup-based data separate.
 
 Money events never come from the browser. `purchase` and `renewal` are sent
 only from `POST /api/stripe-webhook`, after the Stripe signature has been
