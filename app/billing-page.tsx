@@ -7,6 +7,7 @@ import {paywallCopy} from '../lib/paywall-copy';
 import {sharingCopy} from '../lib/sharing-copy';
 import {legalCopy,supportEmail} from '../lib/legal-copy';
 import {accountPagesCopy} from '../lib/account-pages-copy';
+import {AccountPhoneManager} from './account-phone';
 import {PurchaseSheet} from './purchase-sheet';
 
 // The Plan and billing page (/billing, founder UX round): designed as a page,
@@ -15,7 +16,7 @@ import {PurchaseSheet} from './purchase-sheet';
 // billing payload has no history yet (PR #81 parked), so nothing renders —
 // no placeholder, no empty state. Renewal/end dates are likewise omitted
 // honestly: the payload carries no cadence or period end to read.
-export function BillingPage({billing,pricing,language,email,returnTo,onSignOut,onOpenLegal,onPrepareSignIn}:{billing:BillingStatus;pricing:Pricing|null;language:Story['language'];email?:string;returnTo:string;onSignOut:()=>void;onOpenLegal:(page:'terms'|'privacy'|'refunds')=>void;onPrepareSignIn:(email?:string)=>()=>void;}){
+export function BillingPage({billing,pricing,language,email,phone,returnTo,onSignOut,onOpenLegal,onPrepareSignIn}:{billing:BillingStatus;pricing:Pricing|null;language:Story['language'];email?:string;phone?:string;returnTo:string;onSignOut:()=>void;onOpenLegal:(page:'terms'|'privacy'|'refunds')=>void;onPrepareSignIn:(email?:string)=>()=>void;}){
  const c=paywallCopy[language];
  const p=accountPagesCopy[language];
  const l=legalCopy[language];
@@ -72,7 +73,7 @@ export function BillingPage({billing,pricing,language,email,returnTo,onSignOut,o
   </section>
   <section className="billing-section">
    <h2>{p.accountHeading}</h2>
-   {email&&<p className="account-email">{email}</p>}
+   <AccountPhoneManager language={language} email={email} phone={phone}/>
    <button type="button" className="text-button" onClick={onSignOut}>{sh.logout}</button>
    <p className="quiet left">{p.deleteAccount.replace('{email}',supportEmail)}</p>
   </section>

@@ -1,6 +1,6 @@
 import { build } from 'esbuild';
 import fs from 'node:fs/promises';
-const client = await build({entryPoints:['app/client.tsx'],bundle:true,write:false,minify:true,format:'esm',platform:'browser',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},target:['es2020']});
+const client = await build({entryPoints:['app/client.tsx'],bundle:true,write:false,minify:true,format:'esm',platform:'browser',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"','process.env.STORYPRESS_WHATSAPP_SIGN_IN':JSON.stringify(process.env.STORYPRESS_WHATSAPP_SIGN_IN??'')},target:['es2020']});
 const javascript=client.outputFiles[0].text;
 const css=await fs.readFile('app/fonts.css','utf8')+'\n'+(await fs.readFile('app/globals.css','utf8')).replace("@import 'tailwindcss';",'')+'\n'+await fs.readFile('app/research-thread.css','utf8')+'\n'+await fs.readFile('app/story-art.css','utf8')+'\n'+await fs.readFile('app/start-flow.css','utf8')+'\n'+await fs.readFile('app/keepsake-studio.css','utf8')+'\\n'+await fs.readFile('app/invite.css','utf8')+'\n'+await fs.readFile('app/pricing.css','utf8');
 const icon=await fs.readFile('public/favicon.svg','utf8');
