@@ -26,7 +26,7 @@ import { createVoiceSession, type VoicePhase } from "../lib/voice-session";
 import { interviewCopy } from "../lib/interview-copy";
 
 import {setupAccount,accountHeaders,accountRequest,signOut,type AccountConfig} from "../lib/account-client";
-import {configureGrowth,trackGrowth,growthConsent,setGrowthConsent,type GrowthConsent} from "../lib/growth";
+import {configureGrowth,trackGrowth,growthConsent,setGrowthConsent,startSavedReport,type GrowthConsent} from "../lib/growth";
 import {analyticsCopy} from "../lib/analytics-copy";
 import {initialAttempt,markInput,takeStart} from "../lib/story-start";
 import {Sharing} from "./sharing";
@@ -248,7 +248,7 @@ function Storypress({account,flushDraft,patchBilling}:{account:AccountConfig;flu
  // saves as "no stage" and resume falls back to its default stage.
  function currentDraft():DraftSnapshot{const current=draftState.current;return {story:{...current.story,draft:current.input},saved:current.saved,stage:current.stage==='pricing'||current.stage==='legal'||current.stage==='notfound'?undefined:current.stage,mode:current.mode};}
  const saver=useRef<ReturnType<typeof createStorySaver>|null>(null);
- if(account.user&&!saver.current)saver.current=createStorySaver({save:(next,identity,derivative)=>accountRequest({action:'save',id:identity?.id,revision:identity?.revision,story:next,derivative}),changeSharing:(action,identity)=>accountRequest({action,id:identity.id,revision:identity.revision}),remove:async id=>{await accountRequest({action:'delete',id});},onSaved:identity=>{draftState.current.saved=identity;setSaved(identity);},onStatus:(status,problem,code)=>{setCloudStatus(status);setCloudErrorCode(code);setCloudError(problem||'');}});
+ if(account.user&&!saver.current)saver.current=createStorySaver({save:(next,identity,derivative,growth)=>accountRequest({action:'save',id:identity?.id,revision:identity?.revision,story:next,derivative,...(growth?{growth}:{})}),reportStart:startSavedReport,changeSharing:(action,identity)=>accountRequest({action,id:identity.id,revision:identity.revision}),remove:async id=>{await accountRequest({action:'delete',id});},onSaved:identity=>{draftState.current.saved=identity;setSaved(identity);},onStatus:(status,problem,code)=>{setCloudStatus(status);setCloudErrorCode(code);setCloudError(problem||'');}});
  async function saveCurrent(){persistDraft();if(!saver.current)return null;saver.current.update(currentDraft().story);return saver.current.flush();}
  async function saveSeparate(){persistDraft();if(!saver.current)return;setSwitching(true);try{saver.current.update(currentDraft().story);await saver.current.saveAsNew();setError('');}finally{setSwitching(false);}}
  async function changeSharing(action:'share'|'private'){await saveCurrent();return saver.current!.changeSharing(action);}

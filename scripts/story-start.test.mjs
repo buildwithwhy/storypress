@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {markInput,initialAttempt,takeStart} from '../lib/story-start.ts'
+import {markInput,initialAttempt,takeStart,hasOriginal,firstOriginalSave} from '../lib/story-start.ts'
 
 const turn=(text='fixture',role='user')=>({text,role})
 const draft=(...turns)=>({sample:false,turns})
@@ -101,6 +101,18 @@ test('storage denial does not duplicate retries within the page',async()=>{
  for(let i=0;i<2;i++){commit(story);g.trackGrowth('story_completed')}
  await tick()
  assert.deepEqual(calls,[['story_started','story_started'],['story_completed','story_completed']])
+})
+test('a save is the first with an original turn only when the server copy has none',()=>{
+ const typing=draft(turn('question','assistant')),told=draft(turn('question','assistant'),turn('fixture'))
+ assert.equal(hasOriginal(typing),false)
+ assert.equal(hasOriginal(draft(turn('  '))),false)
+ assert.equal(hasOriginal(told),true)
+ assert.equal(hasOriginal({...told,sample:true}),false)
+ assert.equal(firstOriginalSave(typing,false),false)
+ assert.equal(firstOriginalSave(told,false),true)
+ assert.equal(firstOriginalSave(told,true),false)
+ assert.equal(firstOriginalSave({...told,sample:true},false),false)
+ assert.equal(takeStart(told),false,'being saved is separate from being accepted: a restored turn is never a local start')
 })
 test('source wiring covers send, direct generation, sign-in gate and live voice',()=>{
  const src=readFileSync(new URL('../app/storypress.tsx',import.meta.url),'utf8')

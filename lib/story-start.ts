@@ -5,6 +5,12 @@ type DraftLike={sample?:boolean;turns:readonly TurnLike[]};
 const pending=new WeakSet<TurnLike>();
 function original(turn:TurnLike){return turn.role==='user'&&!!turn.text.trim();}
 
+// A story's start is saved once a stored copy holds an original turn. A save
+// is the first to carry one when the story has it and the server copy is not
+// known to. Samples never count.
+export function hasOriginal(story:DraftLike){return !story.sample&&story.turns.some(original);}
+export function firstOriginalSave(story:DraftLike,serverHasOriginal:boolean){return !serverHasOriginal&&hasOriginal(story);}
+
 export function initialAttempt(story:DraftLike,value:string){
  return !story.sample&&!!value.trim()&&!story.turns.some(original);
 }

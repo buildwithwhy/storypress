@@ -3,7 +3,9 @@
 // landing_view (the SDK's own automatic view on an entry page), signup,
 // story_signin_required, story_started, story_completed and checkout_opened. Money events never come from here —
 // purchase and renewal are sent server-side from verified Stripe webhooks
-// (server/growth.ts).
+// (server/growth.ts). story_start_saved is sent server-side too, from the
+// story save that first stores an original turn; the browser only marks that
+// save (startSavedReport).
 //
 // Off by default: the SDK URL reaches the client only through the services
 // payload (GROWTH_SDK_URL, a server env var — the same seam as the social
@@ -263,6 +265,16 @@ export function trackGrowth(step:GrowthStep){
  if(state==='off')return;
  if(state==='unknown'||consent===null){if(queued.length<10)queued.push(step);return;}
  send(step);
+}
+
+// What the first save that carries an original turn takes along so the server
+// can report story_start_saved (server/growth.ts): the marker and, when known,
+// this tab's landing record. Undefined unless the growth engine is configured
+// and the visitor allowed analytics, so every other save request is unchanged.
+export function startSavedReport():{start:true;attribution?:Attribution}|undefined{
+ if(state!=='on'||consent!=='granted')return undefined;
+ const attribution=checkoutAttribution();
+ return {start:true,...(attribution?{attribution}:{})};
 }
 
 // This tab's landing record, for Checkout Session metadata: its UTMs and

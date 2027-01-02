@@ -1,6 +1,7 @@
 import { handleApi } from '../server/api';
 import {accountApi,storiesApi,sharedEdition,type Bindings} from '../server/storage';
 import {billingApi,stripeWebhook} from '../server/billing';
+import {reportStartSaved} from '../server/growth';
 import {invitesApi} from '../server/invites';
 import { html, css, javascript, icon, sampleArt } from 'virtual:storypress-assets';
 // The sample's curated illustration is embedded in the worker bundle so
@@ -15,7 +16,7 @@ export default {
   // Unauthenticated like the shared-edition route: Stripe signs the delivery
   // and the handler verifies that signature before parsing anything.
   if(url.pathname === '/api/stripe-webhook') return stripeWebhook(request,env);
-  if(url.pathname === '/api/stories') return storiesApi(request,env);
+  if(url.pathname === '/api/stories') return storiesApi(request,env,reportStartSaved);
  if(url.pathname === '/api/invites') return invitesApi(request,env);
   if(url.pathname.startsWith('/s/')) return sharedEdition(request,env,url.pathname.slice(3));
   if(!['GET','HEAD'].includes(request.method)) return new Response('Method not allowed',{status:405});
