@@ -1,9 +1,11 @@
 import {db,type Bindings} from './storage';
 import {GROWTH_CLIENT_ID,cleanAttribution,type Attribution} from '../lib/growth';
+import {hasOriginal} from '../lib/story-start';
 
 // Growth engine, server side (docs/GROWTH-ENGINE.md): purchase and renewal
 // events, sent server-to-server to the engine's POST /v1/events from VERIFIED
-// Stripe webhooks only — the browser is never trusted for money.
+// Stripe webhooks only — the browser is never trusted for money. The same
+// signed sender reports story_start_saved from the story save path (below).
 //
 // Dormant by default: without GROWTH_INGEST_URL and GROWTH_INGEST_HMAC
 // nothing is read, built or sent. The send can never fail or hold up the
@@ -94,8 +96,26 @@ export function growthPayload(event:GrowthWebhookEvent,step:GrowthMoneyStep,now=
  return [{event_id:event.id,client:GROWTH_CLIENT_ID,stage:step,step,occurred_at:occurred.toISOString(),...(value?{value}:{}),...(attribution?{attribution}:{}),source:'webhook'}];
 }
 
-function logFailure(eventId:string,reason:string,status?:number){
- console.error(JSON.stringify({event:'growth_ingest_failed',stripe_event:eventId,reason,...(status!==undefined?{status}:{})}));
+function logFailure(eventId:string,reason:string,status?:number,key:'stripe_event'|'growth_event'='stripe_event'){
+ console.error(JSON.stringify({event:'growth_ingest_failed',[key]:eventId,reason,...(status!==undefined?{status}:{})}));
+}
+
+// One signed POST of a batch to the engine, with the short timeout.
+async function post(target:{url:string;secret:string},batch:unknown[]):Promise<Response>{
+ const body=JSON.stringify(batch);
+ return fetch(target.url,{method:'POST',headers:{'Content-Type':'application/json',[GROWTH_SIGNATURE_HEADER]:await growthSignature(target.secret,body)},body,signal:AbortSignal.timeout(GROWTH_TIMEOUT_MS)});
+}
+
+// Never throws and never waits longer than GROWTH_BUDGET_MS. Serverless
+// runtimes may freeze work left running after the response, so the caller
+// gives the send a short, bounded wait instead of abandoning it outright.
+async function bounded(work:()=>Promise<void>,fail:(reason:string)=>void):Promise<void>{
+ let timer:ReturnType<typeof setTimeout>|undefined;
+ try{
+  const sending=work().catch(error=>fail(error instanceof Error&&error.name==='TimeoutError'?'timeout':'unreachable'));
+  await Promise.race([sending,new Promise<void>(resolve=>{timer=setTimeout(()=>{fail('budget_exceeded');resolve();},GROWTH_BUDGET_MS);})]);
+ }catch{/* unreachable: sending never rejects */}
+ finally{if(timer!==undefined)clearTimeout(timer);}
 }
 
 // Packs already granted to this owner other than this session's. The owner id
@@ -113,21 +133,66 @@ async function deliver(env:Bindings,target:{url:string;secret:string},event:Grow
   const sessionId=typeof event.object.id==='string'?event.object.id:'';
   step=(await otherPackGrants(env,ownerId,sessionId))>0?'renewal':'purchase';
  }else step=kind==='subscription_renewal'?'renewal':'purchase';
- const body=JSON.stringify(growthPayload(event,step));
- const response=await fetch(target.url,{method:'POST',headers:{'Content-Type':'application/json',[GROWTH_SIGNATURE_HEADER]:await growthSignature(target.secret,body)},body,signal:AbortSignal.timeout(GROWTH_TIMEOUT_MS)});
+ const response=await post(target,growthPayload(event,step));
  if(!response.ok)logFailure(event.id,'engine_refused',response.status);
 }
 
-// Never throws and never waits longer than GROWTH_BUDGET_MS. Serverless
-// runtimes may freeze work left running after the response, so the webhook
-// gives the send a short, bounded wait instead of abandoning it outright.
+// Never throws and never waits longer than GROWTH_BUDGET_MS (see bounded).
 export async function reportGrowthEvent(env:Bindings,event:GrowthWebhookEvent,effectKind:'entitlement'|'pack',ownerId:string):Promise<void>{
  const target=growthIngest(env);
  if(!target)return;
- let timer:ReturnType<typeof setTimeout>|undefined;
- try{
-  const work=deliver(env,target,event,effectKind,ownerId).catch(error=>logFailure(event.id,error instanceof Error&&error.name==='TimeoutError'?'timeout':'unreachable'));
-  await Promise.race([work,new Promise<void>(resolve=>{timer=setTimeout(()=>{logFailure(event.id,'budget_exceeded');resolve();},GROWTH_BUDGET_MS);})]);
- }catch{/* unreachable: work never rejects */}
- finally{if(timer!==undefined)clearTimeout(timer);}
+ await bounded(()=>deliver(env,target,event,effectKind,ownerId),reason=>logFailure(event.id,reason));
+}
+
+// ---- story_start_saved ----
+// "Story start" is the first accepted original contribution. The browser
+// reports it as story_started when the turn enters the local draft; this is
+// the separate signal that the start was persisted: the server has stored,
+// for the first time for that story, a non-sample story holding at least one
+// original (nonblank narrator) turn.
+//
+// The save handler cannot tell a first such save from a later one without
+// another database read, so the browser marks it (lib/story-saver.ts) and the
+// server checks the stored story against the definition. A marker is only
+// sent with the visitor's consent, so this counts the same visitors as
+// story_started and the two can be compared. Copies and translations are not
+// starts. A repeated marker is harmless: the event id is the same every time.
+//
+// No story id, owner id or story content enters the payload or a log: the
+// event id is a one-way digest of the story id.
+export type GrowthStartSavedEvent={event_id:string;client:string;stage:'story_start_saved';step:'story_start_saved';occurred_at:string;attribution?:Attribution;source:'webhook'};
+
+// The attribution to report with, or null when this save is not a saved start.
+export function startSavedRequest(story:{sample?:boolean;originStoryId?:string;turns:readonly{role:string;text:string}[]},body:{derivative?:unknown;growth?:unknown}):{attribution:Attribution}|null{
+ const marker=body.growth as {start?:unknown;attribution?:unknown}|null|undefined;
+ if(!marker||typeof marker!=='object'||marker.start!==true)return null;
+ if(body.derivative===true||story.originStoryId||!hasOriginal(story))return null;
+ return {attribution:cleanAttribution(marker.attribution)};
+}
+
+// Deterministic per story, so a retry or a later marked save is idempotent at
+// the engine, and not reversible to the story id.
+export async function startSavedEventId(storyId:string):Promise<string>{
+ const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(storyId));
+ return 'story_start_saved:'+[...new Uint8Array(digest)].slice(0,16).map(byte=>byte.toString(16).padStart(2,'0')).join('');
+}
+
+export function startSavedPayload(eventId:string,attribution:Attribution,now=new Date()):GrowthStartSavedEvent[]{
+ return [{event_id:eventId,client:GROWTH_CLIENT_ID,stage:'story_start_saved',step:'story_start_saved',occurred_at:now.toISOString(),...(Object.keys(attribution).length?{attribution}:{}),source:'webhook'}];
+}
+
+// Called by the save handler after the story has been stored. Like the money
+// events it never throws and never waits longer than GROWTH_BUDGET_MS, so an
+// engine that is down, refusing or hanging cannot fail a save.
+export async function reportStartSaved(env:Bindings,storyId:string,story:Parameters<typeof startSavedRequest>[0],body:Parameters<typeof startSavedRequest>[1]):Promise<void>{
+ const target=growthIngest(env);
+ if(!target)return;
+ let eventId='story_start_saved';
+ await bounded(async()=>{
+  const start=startSavedRequest(story,body);
+  if(!start)return;
+  eventId=await startSavedEventId(storyId);
+  const response=await post(target,startSavedPayload(eventId,start.attribution));
+  if(!response.ok)logFailure(eventId,'engine_refused',response.status,'growth_event');
+ },reason=>logFailure(eventId,reason,undefined,'growth_event'));
 }

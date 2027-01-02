@@ -6,12 +6,14 @@
 // analytics is opt-in (no script, event or storage write before "allow", and
 // none after "no thanks" or a withdrawal); that purchase and renewal map from
 // verified Stripe events exactly as documented; that UTMs and landing_seen
-// ride checkout metadata; and that the webhook still answers 200 when the
+// ride checkout metadata; that story_start_saved is sent once, from the first
+// stored save that carries an original turn, without the story id, and can
+// never fail or change a save; and that the webhook still answers 200 when the
 // engine is down, refusing, or hanging. Every upstream is mocked in-process:
 // no network calls, and every secret below is an obviously fake string.
 // Run after `npm run build` (it drives the bundled worker in dist/).
 import assert from 'node:assert/strict';
-import {createHmac} from 'node:crypto';
+import {createHash,createHmac} from 'node:crypto';
 import fs from 'node:fs/promises';
 import {rmSync} from 'node:fs';
 import os from 'node:os';
@@ -24,6 +26,7 @@ const bundle=await build({stdin:{contents:`
 export * as client from './lib/growth.ts';
 export * as server from './server/growth.ts';
 export {analyticsCopy} from './lib/analytics-copy.ts';
+export * as saver from './lib/story-saver.ts';
 `,resolveDir:process.cwd()},bundle:true,write:false,platform:'node',format:'esm'});
 // Self-contained bundle in the OS temp dir: it includes server/storage.ts, whose
 // internal User-Agent string must not land in the repo tree the brand check scans.
@@ -33,7 +36,7 @@ await fs.writeFile(modulePath,bundle.outputFiles[0].text);
 process.on('exit',()=>{try{rmSync(workDir,{recursive:true,force:true});}catch{}});
 // Each query string is a fresh module instance, so browser state starts clean.
 const load=tag=>import(`${modulePath.href}?${tag}`);
-const {client,server,analyticsCopy}=await load('pure');
+const {client,server,analyticsCopy,saver}=await load('pure');
 
 // ---- The engine's verifier, re-implemented from its src/ingest/hmac.ts ----
 // HMAC-SHA256 of the raw body under the per-client secret, header
@@ -60,7 +63,9 @@ function findPersonalFields(value,path='$'){
 }
 // The envelope rules the engine applies to a webhook money event, against
 // clients/once-and-ours.json's stage_map.
-const STAGE_MAP={landing_view:'view',signup:'custom',story_signin_required:'custom',story_started:'start',story_completed:'activate',checkout_opened:'checkout',purchase:'purchase',renewal:'repeat'};
+// story_start_saved is new: the engine's stage_map must gain it (as custom)
+// before the app ships, or the engine refuses the event as an unknown stage.
+const STAGE_MAP={landing_view:'view',signup:'custom',story_signin_required:'custom',story_started:'start',story_start_saved:'custom',story_completed:'activate',checkout_opened:'checkout',purchase:'purchase',renewal:'repeat'};
 const CORE=['view','start','activate','checkout','purchase','repeat','custom'];
 function assertEngineAccepts(batch){
  assert.ok(Array.isArray(batch)&&batch.length>=1&&batch.length<=100,'a batch of 1..100 events');
@@ -316,8 +321,93 @@ const untouched=(browser,message)=>{assert.deepEqual(browser.appended,[],message
  assert.deepEqual(browser.attributes,[{'data-consent':'granted','data-landing':'false','data-view-step':'landing_view'}]);
  assert.deepEqual(g.checkoutAttribution(),{utm_source:'instagram',landing_seen:true});
 }
+{
+ // The marker a first save carries: only with consent, with the tab's landing record when known.
+ fakeBrowser();
+ let g=(await load('start-ask')).client;
+ g.captureGrowthEntry();
+ assert.equal(g.startSavedReport(),undefined,'before the services payload: no marker');
+ g.configureGrowth(SDK);
+ assert.equal(g.startSavedReport(),undefined,'no answer yet: no marker');
+ g.setGrowthConsent('denied');
+ assert.equal(g.startSavedReport(),undefined,'declined: no marker');
+ g.setGrowthConsent('granted');
+ assert.deepEqual(g.startSavedReport(),{start:true,attribution:{utm_source:'instagram',utm_campaign:'launch',landing_seen:true}});
+ fakeBrowser('?billing_checkout=cs_test_abcdefgh',{consent:'granted:2026-12-01'});
+ g=(await load('start-unknown')).client;
+ g.captureGrowthEntry();g.configureGrowth(SDK);
+ assert.deepEqual(g.startSavedReport(),{start:true},'allowed, landing unknown: the marker alone');
+ fakeBrowser();
+ g=(await load('start-unset')).client;
+ g.captureGrowthEntry();g.configureGrowth(undefined);g.setGrowthConsent('granted');
+ assert.equal(g.startSavedReport(),undefined,'engine not configured: the save request is unchanged');
+}
 for(const key of ['location','sessionStorage','localStorage','document','growth'])delete globalThis[key];
 delete globalThis.window;
+
+// ---- 3b. The story saver: which save carries the marker ----
+{
+ const blank={name:'',language:'en',occasion:'life',turns:[],sources:[],sample:false,approved:false};
+ const typing={...blank,draft:'An unfinished first answer'};
+ const question={role:'assistant',text:'Where were you?'};
+ const told={...blank,turns:[question,{role:'user',text:'A fictional kitchen table.'}]};
+ const more={...told,turns:[...told.turns,question,{role:'user',text:'It was winter.'}]};
+ function fixture(report=()=>({start:true})){
+  const calls=[];let asked=0,fail=false,count=0;
+  const s=saver.createStorySaver({save:async(story,identity,derivative,startReport)=>{if(fail){fail=false;throw new Error('Offline');}calls.push({id:identity?.id,derivative,startReport,turns:story.turns.length});return {id:identity?.id||'row-'+(++count),revision:(identity?.revision||0)+1};},reportStart:()=>{asked++;return report();},changeSharing:async(_,identity)=>identity,remove:async()=>{},onSaved:()=>{},onStatus:()=>{}});
+  return {s,calls,asked:()=>asked,fail:()=>{fail=true;}};
+ }
+ const save=async(f,story)=>{f.s.update(story);await f.s.flush();};
+ {
+  // Typing is saved first (no original turn), then the first answer, then more.
+  const f=fixture();f.s.replace(typing,null);await f.s.flush();
+  assert.deepEqual([f.asked(),f.calls[0].startReport],[0,undefined],'a save without an original turn carries no marker and does not ask');
+  await save(f,told);await save(f,more);await save(f,{...more,draft:'x'});
+  assert.deepEqual(f.calls.map(call=>call.startReport),[undefined,{start:true},undefined,undefined],'only the first save that carries an original turn is marked');
+  assert.equal(f.asked(),1);
+ }
+ {
+  // A failed first save keeps the marker for the retry.
+  const f=fixture();f.s.replace(typing,null);await f.s.flush();f.fail();f.s.update(told);await assert.rejects(f.s.flush(),/Offline/);
+  await save(f,more);
+  assert.deepEqual(f.calls.map(call=>call.startReport),[undefined,{start:true}]);
+ }
+ {
+  // No consent yet (or engine off): nothing rides the save; once allowed, the next save is marked, once.
+  let allowed=false;
+  const f=fixture(()=>allowed?{start:true}:undefined);f.s.replace(told,null);await f.s.flush();
+  assert.deepEqual(f.calls.map(call=>'startReport' in call&&call.startReport),[undefined]);
+  allowed=true;await save(f,more);await save(f,{...more,draft:'x'});
+  assert.deepEqual(f.calls.map(call=>call.startReport),[undefined,{start:true},undefined]);
+ }
+ {
+  // Already saved with an original turn (opened from My stories, or a restored draft): never marked.
+  for(const alreadySaved of [true,false]){
+   const f=fixture();f.s.replace(told,{id:'row-9',revision:3},alreadySaved);await save(f,more);
+   assert.equal(f.asked(),0,'an earlier visit saved this start');
+   assert.ok(f.calls.every(call=>call.startReport===undefined));
+  }
+  // A saved draft that gains its first original turn now is a start.
+  const f=fixture();f.s.replace(typing,{id:'row-9',revision:3});await save(f,told);
+  assert.deepEqual(f.calls.map(call=>[call.id,call.startReport]),[['row-9',{start:true}]]);
+ }
+ {
+  // A copy is not a start; a sample never reaches the server.
+  const f=fixture();f.s.replace(told,{id:'row-9',revision:3},true);await f.s.saveAsNew();await save(f,more);
+  assert.deepEqual(f.calls.map(call=>[call.derivative,call.startReport]),[[true,undefined],[undefined,undefined]]);
+  // A first answer whose save was refused, kept as a copy instead: the copy's
+  // own save is unmarked, and the next save reports the start that is now stored.
+  const c=fixture();c.s.replace(typing,null);await c.s.flush();c.fail();c.s.update(told);await assert.rejects(c.s.flush(),/Offline/);
+  await c.s.saveAsNew();await save(c,more);await save(c,{...more,draft:'x'});
+  assert.deepEqual(c.calls.map(call=>[call.id,call.derivative,call.startReport]),[[undefined,undefined,undefined],[undefined,true,undefined],['row-2',undefined,{start:true}],['row-2',undefined,undefined]]);
+  const g=fixture();g.s.replace({...told,sample:true},null);await g.s.flush();
+  assert.equal(g.calls.length+g.asked(),0);
+ }
+ // Wiring: the field is added only when the saver hands a marker over.
+ const app=await fs.readFile(new URL('../app/storypress.tsx',import.meta.url),'utf8');
+ for(const marker of ["save:(next,identity,derivative,growth)=>accountRequest({action:'save',id:identity?.id,revision:identity?.revision,story:next,derivative,...(growth?{growth}:{})})","reportStart:startSavedReport"])assert.ok(app.includes(marker),marker);
+ assert.ok((await fs.readFile(new URL('../worker/main.ts',import.meta.url),'utf8')).includes("storiesApi(request,env,reportStartSaved)"));
+}
 
 // ---- 4. Webhooks through the bundled worker ----
 const user='11111111-1111-4111-8111-111111111111';
@@ -474,6 +564,98 @@ try{
   }
  }
  {
+  // ---- story_start_saved: the first stored save that carries an original turn ----
+  const storyId='22222222-2222-4222-8222-222222222222';
+  const words='A fictional kitchen table in winter.';
+  const narrated={name:'Fictional Person',language:'en',occasion:'life',turns:[{role:'assistant',text:'Where were you?'},{role:'user',text:words}],sources:[],sample:false,approved:false};
+  const marker={start:true,attribution:{utm_source:'instagram',landing_seen:true,utm_term:'x@y.z',email}};
+  // Pure: the decision, the id and the payload.
+  assert.deepEqual(server.startSavedRequest(narrated,{growth:marker}),{attribution:{landing_seen:true,utm_source:'instagram'}},'marked, stored with an original turn: a saved start, with cleaned attribution');
+  assert.deepEqual(server.startSavedRequest(narrated,{growth:{start:true}}),{attribution:{}});
+  for(const [label,story,body] of [
+   ['no marker',narrated,{}],['a marker that is not the start marker',narrated,{growth:{start:'true'}}],['a marker that is not an object',narrated,{growth:true}],['a null marker',narrated,{growth:null}],
+   ['no narrator turn yet',{...narrated,turns:[narrated.turns[0]],draft:'typing'},{growth:marker}],['only a blank narrator turn',{...narrated,turns:[{role:'user',text:'  '}]},{growth:marker}],
+   ['the sample',{...narrated,sample:true},{growth:marker}],['a copy',narrated,{growth:marker,derivative:true}],['a translation',{...narrated,originStoryId:storyId},{growth:marker}],
+  ])assert.equal(server.startSavedRequest(story,body),null,label+' is not a saved start');
+  const eventId=await server.startSavedEventId(storyId);
+  assert.equal(eventId,'story_start_saved:'+createHash('sha256').update(storyId).digest('hex').slice(0,32),'the first 32 hex of SHA-256 of the story id');
+  assert.equal(await server.startSavedEventId(storyId),eventId,'deterministic per story');
+  assert.notEqual(await server.startSavedEventId(user),eventId);
+  assert.ok(!eventId.includes(storyId)&&!eventId.includes(storyId.replaceAll('-','')),'the story id is not exposed');
+  const at=new Date('2027-01-02T10:00:00Z');
+  assert.deepEqual(server.startSavedPayload(eventId,{utm_source:'instagram',landing_seen:true},at),[{event_id:eventId,client:'once-and-ours',stage:'story_start_saved',step:'story_start_saved',occurred_at:'2027-01-02T10:00:00.000Z',attribution:{utm_source:'instagram',landing_seen:true},source:'webhook'}]);
+  assert.equal('attribution' in server.startSavedPayload(eventId,{},at)[0],false,'no attribution block without attribution');
+  assertEngineAccepts(server.startSavedPayload(eventId,{landing_seen:true},at));
+
+  // Through the worker. No Stripe here, so a new story reserves nothing.
+  const storageEnv={SUPABASE_URL:stripeEnv.SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY:stripeEnv.SUPABASE_PUBLISHABLE_KEY,SUPABASE_SECRET_KEY:stripeEnv.SUPABASE_SECRET_KEY};
+  const savingEnv={...storageEnv,GROWTH_INGEST_URL:'https://growth.example.test',GROWTH_INGEST_HMAC:growthSecret};
+  const auth={data:{id:user,email},check:url=>assert.ok(url.includes('/auth/v1/user'))};
+  const stored={id:storyId,revision:2,share_token:null,updated_at:'2027-01-02T10:00:00.000Z'};
+  const write=(method,rows=[stored])=>({data:rows,check:(url,init)=>{assert.ok(url.includes('/rest/v1/storypress_stories'));assert.equal(init.method,method);}});
+  const saveStory=(body,env)=>worker.fetch(new Request(`${base}/api/stories`,{method:'POST',headers:{'Content-Type':'application/json',Origin:base,Authorization:'Bearer mock-session-token'},body:JSON.stringify({action:'save',...body})}),env);
+  const engineTakesStart=(status=200)=>({status,data:{received:1,accepted:1,duplicates:0},check:async(url,init)=>{
+   assert.equal(url,engineUrl);assert.equal(init.method,'POST');assert.ok(init.signal,'the engine request carries a timeout signal');
+   assert.equal(await engineVerify(growthSecret,init.body,init.headers[ENGINE_SIGNATURE_HEADER]),true,'signed like the money events');
+   for(const secret of [storyId,storyId.replaceAll('-',''),user,email,words,'Fictional Person','kitchen',growthSecret])assert.ok(!init.body.includes(secret),`payload must not contain ${secret}`);
+   const batch=JSON.parse(init.body);assertEngineAccepts(batch);sent.push(...batch);
+  }});
+  const healthy=JSON.stringify({id:storyId,revision:2,share_token:null,updated_at:stored.updated_at});
+  {
+   // A first save that is an update (typing was saved first), with attribution.
+   sent=[];queue=[auth,write('PATCH'),engineTakesStart()];
+   const response=await saveStory({id:storyId,revision:1,story:narrated,growth:marker},savingEnv);
+   assert.equal(response.status,200);assert.equal(JSON.stringify(await response.json()),healthy);assert.equal(queue.length,0);
+   assert.equal(sent.length,1);
+   assert.deepEqual({...sent[0],occurred_at:'now'},{event_id:eventId,client:'once-and-ours',stage:'story_start_saved',step:'story_start_saved',occurred_at:'now',attribution:{landing_seen:true,utm_source:'instagram'},source:'webhook'});
+   assert.ok(Math.abs(Date.parse(sent[0].occurred_at)-Date.now())<60_000,'stamped when the save was stored');
+   // A first save that creates the story, with no attribution known.
+   sent=[];queue=[auth,write('POST'),engineTakesStart()];
+   assert.equal((await saveStory({story:narrated,growth:{start:true}},savingEnv)).status,200);assert.equal(queue.length,0);
+   assert.equal(sent[0].event_id,eventId,'the id comes from the stored row, the same on a retry or a later marked save');
+   assert.equal(sent[0].attribution,undefined);
+  }
+  {
+   // Not a saved start: the save makes no extra upstream call at all.
+   for(const [label,body] of [
+    ['no marker (every later save, and every save without consent)',{id:storyId,revision:1,story:narrated}],
+    ['typing only',{id:storyId,revision:1,story:{...narrated,turns:[narrated.turns[0]],draft:'typing'},growth:marker}],
+    ['a copy',{story:narrated,derivative:true,growth:marker}],
+    ['a translation',{story:{...narrated,originStoryId:storyId},growth:marker}],
+   ]){
+    queue=[auth,write(body.id?'PATCH':'POST')];
+    assert.equal((await saveStory(body,savingEnv)).status,200,label);assert.equal(queue.length,0,label+': nothing is sent');
+   }
+   // A refused save (a newer version exists) reports nothing.
+   queue=[auth,write('PATCH',[])];
+   assert.equal((await saveStory({id:storyId,revision:1,story:narrated,growth:marker},savingEnv)).status,409);assert.equal(queue.length,0);
+   // Engine not configured: a marked save is exactly an unmarked one.
+   queue=[auth,write('PATCH')];
+   const dormant=await saveStory({id:storyId,revision:1,story:narrated,growth:marker},storageEnv);
+   assert.equal(dormant.status,200);assert.equal(JSON.stringify(await dormant.json()),healthy);assert.equal(queue.length,0,'dormant: no engine call');
+  }
+  {
+   // Engine down, refusing or hanging: the save answers exactly as it does when the engine is healthy.
+   logs.length=0;
+   for(const [label,engine] of [['unreachable',{throws:new TypeError('fetch failed')}],['5xx',{status:500,data:{error:'boom'}}],['refused',{status:422,data:{error:'unknown stage'}}]]){
+    queue=[auth,write('PATCH'),engine];
+    const response=await saveStory({id:storyId,revision:1,story:narrated,growth:marker},savingEnv);
+    assert.equal(response.status,200,'engine '+label);assert.equal(JSON.stringify(await response.json()),healthy,'engine '+label+': the same saved identity');assert.equal(queue.length,0);
+   }
+   queue=[auth,write('PATCH'),{hang:true}];
+   const started=Date.now();
+   const hung=await saveStory({id:storyId,revision:1,story:narrated,growth:marker},savingEnv);
+   assert.equal(hung.status,200,'engine hanging');assert.equal(JSON.stringify(await hung.json()),healthy);
+   assert.ok(Date.now()-started<server.GROWTH_BUDGET_MS+1500,'the save waits only the bounded budget');
+   const failures=logs.filter(line=>line.includes('growth_ingest_failed'));
+   assert.equal(failures.length,4,'each failure is logged');
+   for(const line of failures){
+    assert.ok(line.includes(eventId),'the log names the event by its digest');
+    for(const secret of [storyId,user,email,words])assert.ok(!line.includes(secret),`failure logs carry no story or owner data (${line})`);
+   }
+  }
+ }
+ {
   // Services payload: the SDK URL appears only when configured.
   const plain=await (await worker.fetch(new Request(`${base}/api/story`),{})).json();
   assert.equal('growth' in plain,false,'unset: the services payload is unchanged');
@@ -481,4 +663,4 @@ try{
   assert.deepEqual(configured.growth,{sdkUrl:'https://growth.example.test/sdk.js'});
  }
 }finally{console.error=originalError;}
-console.log('check-growth: ok (engine HMAC verifies, no personal fields, dormant when unset, opt-in consent, purchase/renewal mapping, UTMs and landing_seen to checkout metadata, webhook 200 when the engine is down)');
+console.log('check-growth: ok (engine HMAC verifies, no personal fields, dormant when unset, opt-in consent, purchase/renewal mapping, UTMs and landing_seen to checkout metadata, story_start_saved once per story and never in the way of a save, webhook 200 when the engine is down)');

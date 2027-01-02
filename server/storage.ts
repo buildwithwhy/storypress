@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {storySchema,artifactLanguage} from '../lib/story';
+import {storySchema,artifactLanguage,type Story} from '../lib/story';
 import {billingStatusSchema,parseAddons,type BillingStatus} from '../lib/billing';
 import {multilingualSnapshot, editionHtml} from '../lib/edition';
 import {editionArtwork} from '../lib/artwork-data';
@@ -66,7 +66,11 @@ export async function accountApi(request:Request,env:Bindings){
  try{const user=await identity(request,env);return json({user,supabase:configured(env)?{url:env.SUPABASE_URL,key:env.SUPABASE_PUBLISHABLE_KEY}:null,storage:configured(env),linkSharing:env.STORYPRESS_PUBLIC_SHARING==='true',dailyUnits:configured(env)?40:null,billing:await billingStatus(env,user?.id??null),pricing:billingConfigured(env)?await stripePricing(env):null});}
  catch{return json({error:'Could not load your account.'},503)}
 }
-export async function storiesApi(request:Request,env:Bindings){
+// onStartSaved (docs/GROWTH-ENGINE.md, story_start_saved) is handed in by the
+// router rather than imported, so this module stays free of the growth one.
+// It runs only after a save has been stored and never throws or holds the
+// answer beyond its own short budget.
+export async function storiesApi(request:Request,env:Bindings,onStartSaved?:(env:Bindings,storyId:string,story:Story,body:{derivative?:unknown;growth?:unknown})=>Promise<void>){
  try{
   const userId=await owner(request,env);supabase(env);const url=new URL(request.url);
   const own=`owner_id=eq.${userId}`;
@@ -96,6 +100,7 @@ export async function storiesApi(request:Request,env:Bindings){
     rows=await db(env,'storypress_stories','POST',{id,owner_id:userId,title,data:story});
    }
    if(!rows.length)return json({error:'This story has a newer saved version. In My stories, save your draft as a new story to keep both versions.'},409);
+   if(onStartSaved&&body.growth!==undefined)await onStartSaved(env,rows[0].id,story,body);
    return json({id:rows[0].id,revision:rows[0].revision,share_token:rows[0].share_token,updated_at:rows[0].updated_at});
   }
   const id=uuid.parse(body.id);

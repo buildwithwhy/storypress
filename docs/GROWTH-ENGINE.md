@@ -16,6 +16,7 @@ they answer.
 | --- | --- | --- | --- |
 | `landing_view` | view | The SDK's own automatic view, when a visitor lands on `/` or `/pricing` (a fresh landing, not a return from Stripe, Google or an email sign-in link) | Browser SDK |
 | `story_started` | start | First accepted nonblank narrator turn in a non-sample draft, including direct generation and live speech | Browser SDK |
+| `story_start_saved` | custom | The server has stored, for the first time for that story, a non-sample story holding at least one original (nonblank narrator) turn (`POST /api/stories`, `save`) | Server (`server/growth.ts`) |
 | `story_signin_required` | custom | An initial nonblank submission encounters the sign-in gate | Browser SDK |
 | `signup` | custom | An account's first sign-in (`lib/account-client.ts`: page load after a Google or email-link return, or the in-page email code) | Browser SDK |
 | `story_completed` | activate | A newspaper is written from the narrator's own words (not the sample) (`app/storypress.tsx`, `makePaper`) | Browser SDK |
@@ -30,9 +31,59 @@ rate from these totals. Update the growth stage map first, verify both sides
 in staging and mark the reporting cutover. Keep older signup-based data separate.
 
 Every "Browser SDK" row is sent only after the visitor has allowed analytics.
-The two server rows are sent whatever the visitor answered: they come from
-verified Stripe webhooks and carry no personal data. They carry attribution
-only when the checkout carried it, which the browser adds only with consent.
+So is `story_start_saved`: the server sends it, but only for a save the
+browser marked, and the browser marks a save only with consent. `purchase`
+and `renewal` are sent whatever the visitor answered: they come from verified
+Stripe webhooks and carry no personal data. They carry attribution only when
+the checkout carried it, which the browser adds only with consent.
+
+### Started locally, and saved
+
+"Story start" is the first accepted original contribution. It is reported
+twice, on purpose:
+
+- `story_started` is **local acceptance**. The browser sends it when the
+  first nonblank narrator turn enters the draft on the device. Nothing has
+  reached the server yet.
+- `story_start_saved` is **server-side persistence**. The server sends it
+  after it has stored a copy of that story that holds an original turn.
+
+A visitor who is not signed in never reaches the save path: the draft stays
+on the device and `POST /api/stories` requires an account. For them
+`story_started` without `story_start_saved` is the expected state. Both
+steps count the same visitors (those who allowed analytics), so
+`story_started` minus `story_start_saved` is the number of stories that were
+started locally and never persisted.
+
+How the server knows which save is the first: it cannot tell from the save
+alone without another database read, so the browser marks it. The story
+saver (`lib/story-saver.ts`) adds `growth: { start: true }` to the first save
+that carries an original turn when it has not seen a server copy with one,
+and the server checks the stored story against the definition before
+sending. Every other save makes no engine request. Details:
+
+- A story that arrives already saved with an original turn (opened from My
+  stories, or a draft restored after a reload) is taken as already reported.
+  Stories saved before this shipped therefore send nothing. If the page
+  closes between accepting the first turn and saving it, that start is saved
+  on a later visit without being reported.
+- If the visitor allows analytics after the first such save, the next save
+  carries the marker instead.
+- Copies and translations are not starts (`derivative`, `originStoryId`).
+- `event_id` is `story_start_saved:` plus the first 32 hex characters of the
+  SHA-256 of the story id: the same for every retry or repeated marker, so
+  the engine counts a story once, and the story id is not exposed.
+- The event has no `value`. It carries `attribution` (the same cleaned object
+  as checkout, `landing_seen` included) only when the browser knew the tab's
+  landing; otherwise none.
+- Without the growth engine the browser adds no field: the save request is
+  byte for byte what it was. The step needs all three variables below: the
+  SDK URL for the browser to mark the save, the ingest URL and secret for the
+  server to send.
+- The send follows the money events' rules: signed, after the write, every
+  error swallowed and logged with the event id only, a 2.5 second timeout and
+  at most 3 seconds before the save answers. A slow or failing engine cannot
+  fail a save or change its answer.
 
 Money events never come from the browser. `purchase` and `renewal` are sent
 only from `POST /api/stripe-webhook`, after the Stripe signature has been
@@ -145,7 +196,10 @@ The SDK is loaded with these script-tag attributes:
   payload with such fields.
 - The owner id is used on the server only to look up earlier pack grants (to
   tell a first pack from a second one). It is never sent.
-- Failure logs carry the Stripe event id and an HTTP status only.
+- The story id is used on the server only to derive the `story_start_saved`
+  event id. Neither it nor any story content is sent.
+- Failure logs carry the Stripe event id (or, for `story_start_saved`, the
+  event id, which is a digest) and an HTTP status only.
 - **Consent:** the SDK loads only after the visitor chooses "Allow" in the
   consent notice (above). Setting `GROWTH_SDK_URL` shows the notice; it does
   not load the SDK by itself. The privacy page does not describe optional
@@ -161,6 +215,10 @@ returning at once because serverless runtimes may freeze work that is still
 running after the response. If the engine is down, refuses the event, or
 hangs, the webhook still returns 200. That event is not retried: the engine
 can be reconciled against Stripe later.
+
+A story save is protected the same way. `story_start_saved` is sent only
+after the story has been stored, under the same timeout and budget, and the
+save's answer is the same whether the engine accepts, refuses or hangs.
 
 ## Environment variables
 
@@ -183,8 +241,10 @@ The founder sets all three herself. Nothing is sent until they are set:
 
 The engine must also accept events for this client. In its
 `clients/once-and-ours.json`, `ingest.mode` must not be `"none"` (with
-`"none"` the engine answers 403 to everything). Its `stage_map` already
-covers the six steps above.
+`"none"` the engine answers 403 to everything). Its `stage_map` must name
+every step in the table above. `story_start_saved` is new: add
+`"story_start_saved": "custom"` to the engine's `stage_map` **before** this
+app ships, because the engine refuses an event with an unknown stage.
 
 ## Verification
 
@@ -198,7 +258,9 @@ rejection and runs the webhook through the bundled worker with every upstream
 mocked. It covers the signature, the purchase and renewal mapping, UTM and
 `landing_seen` metadata at checkout, dormancy while unset, consent (nothing
 loaded, sent or stored before "Allow", after "No thanks" or after a
-withdrawal), and a 200 from the webhook when the engine is down, refusing or
-hanging. It does not prove a live round trip.
+withdrawal), `story_start_saved` (which save is marked, the event, and an
+unchanged save when the engine is down, refusing or hanging), and a 200 from
+the webhook when the engine is down, refusing or hanging. It does not prove a
+live round trip.
 After setting the variables on a Preview deployment, make one test-mode
 purchase and confirm the event appears in the engine's report for that day.
