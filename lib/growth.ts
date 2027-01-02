@@ -64,6 +64,14 @@ export function sdkScriptUrl(raw:unknown):string|null{
  }catch{return null;}
 }
 
+// The SDK sends a view as soon as it loads. That view is the landing_view, so
+// it is named on an entry page and switched off everywhere else: a step sent
+// after a sign-in or checkout return loads the SDK late, on a page that is not
+// a landing.
+export function sdkScriptAttributes(isEntry:boolean):Record<string,string>{
+ return isEntry?{'data-view-step':'landing_view'}:{'data-auto-view':'false'};
+}
+
 // An entry page is a fresh landing on the home or pricing page — not a return
 // from Stripe Checkout, Google sign-in or an email sign-in link, which reload
 // the same paths.
@@ -110,6 +118,7 @@ function loadSdk():Promise<boolean>{
  loader=new Promise<boolean>(resolve=>{
   const script=document.createElement('script');
   script.src=src;script.async=true;
+  for(const [name,value] of Object.entries(sdkScriptAttributes(entry)))script.setAttribute(name,value);
   script.onload=()=>resolve(!!window.growth);
   script.onerror=()=>resolve(false);
   document.head.appendChild(script);

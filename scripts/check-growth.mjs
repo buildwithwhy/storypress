@@ -117,6 +117,9 @@ function assertEngineAccepts(batch){
  assert.equal(entry('/','?code=abc'),false,'an OAuth return is not a landing');
  assert.equal(entry('/','','#access_token=abc&type=magiclink'),false,'an email-link return is not a landing');
 
+ assert.deepEqual(client.sdkScriptAttributes(true),{'data-view-step':'landing_view'},'a landing names the SDK view landing_view');
+ assert.deepEqual(client.sdkScriptAttributes(false),{'data-auto-view':'false'},'a late SDK load on a return page sends no view');
+
  const now=Date.parse('2026-11-24T12:00:00Z');
  assert.equal(client.isFreshSignup({created_at:'2026-11-24T11:58:00Z',email_confirmed_at:'2026-11-24T11:59:50Z',last_sign_in_at:'2026-11-24T11:59:50Z'},now),true,'first sign-in');
  assert.equal(client.isFreshSignup({created_at:'2026-10-01T00:00:00Z',email_confirmed_at:'2026-10-01T00:00:10Z',last_sign_in_at:'2026-11-24T11:59:50Z'},now),false,'returning sign-in');
@@ -129,13 +132,13 @@ function assertEngineAccepts(batch){
 
 // ---- 3. Browser module: unset loads nothing; set loads the SDK and tracks ----
 function fakeBrowser(search='?utm_source=instagram&utm_campaign=launch'){
- const appended=[],tracked=[],store=new Map();
+ const appended=[],attributes=[],tracked=[],store=new Map();
  globalThis.location={pathname:'/',search,hash:''};
  globalThis.sessionStorage={getItem:k=>store.has(k)?store.get(k):null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)};
  globalThis.window=globalThis;
  delete globalThis.growth;
- globalThis.document={head:{appendChild:script=>{appended.push(script.src);globalThis.growth={track:(stage,step,extra)=>tracked.push({stage,step,extra})};queueMicrotask(()=>script.onload?.());}},createElement:()=>({})};
- return {appended,tracked,store};
+ globalThis.document={head:{appendChild:script=>{appended.push(script.src);attributes.push(script.attributes);globalThis.growth={track:(stage,step,extra)=>tracked.push({stage,step,extra})};queueMicrotask(()=>script.onload?.());}},createElement:()=>{const set={};return {attributes:set,setAttribute:(name,value)=>{set[name]=String(value);}};}};
+ return {appended,attributes,tracked,store};
 }
 const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
 {
@@ -159,6 +162,7 @@ const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
  g.configureGrowth('https://growth.example.test/sdk.js');
  await tick();
  assert.deepEqual(browser.appended,['https://growth.example.test/sdk.js?client=once-and-ours'],'one first-party script on an entry page');
+ assert.deepEqual(browser.attributes,[{'data-view-step':'landing_view'}],'on an entry page the SDK view is named landing_view');
  g.trackGrowth('story_completed');g.trackGrowth('story_completed');g.trackGrowth('checkout_opened');
  await tick();
  assert.deepEqual(browser.tracked.map(t=>[t.stage,t.step]),[['signup','signup'],['story_completed','story_completed'],['checkout_opened','checkout_opened']],'each step once per tab per day, with an explicit step');
@@ -174,6 +178,11 @@ const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
  g.configureGrowth('https://growth.example.test/sdk.js');
  await tick();
  assert.deepEqual(browser.appended,[],'no eager load (and so no view) on a return');
+ g.trackGrowth('signup');
+ await tick();
+ assert.deepEqual(browser.appended,['https://growth.example.test/sdk.js?client=once-and-ours'],'a step on a return page loads the SDK');
+ assert.deepEqual(browser.attributes,[{'data-auto-view':'false'}],'and that late load sends no view of its own');
+ assert.deepEqual(browser.tracked.map(t=>t.step),['signup']);
 }
 for(const key of ['location','sessionStorage','document','growth'])delete globalThis[key];
 delete globalThis.window;
