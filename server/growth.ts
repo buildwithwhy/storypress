@@ -14,7 +14,9 @@ import {GROWTH_CLIENT_ID,cleanAttribution,type Attribution} from '../lib/growth'
 // The payload carries no personal data: never an email, name, owner id,
 // Stripe customer id or story content — only the step, the Stripe event id
 // (so redeliveries are idempotent at the engine), the amount and currency
-// Stripe reports, and UTMs the checkout carried in its metadata.
+// Stripe reports, and the UTMs and landing_seen marker the checkout carried
+// in its metadata. The browser sends those only with the visitor's consent;
+// money events themselves are sent either way, then without attribution.
 
 export const GROWTH_SIGNATURE_HEADER='X-Growth-Signature';
 export const GROWTH_TIMEOUT_MS=2500;
@@ -64,7 +66,7 @@ export function growthStepFor(event:GrowthWebhookEvent,effectKind:'entitlement'|
 
 function metadataOf(value:unknown):unknown{return value&&typeof value==='object'?(value as {metadata?:unknown}).metadata:undefined;}
 
-// UTMs ride the checkout session's metadata; a renewal invoice reaches them
+// UTMs and landing_seen ride the checkout session's metadata; a renewal invoice reaches them
 // through its subscription's metadata (subscription_details on older API
 // versions, parent.subscription_details on newer ones).
 function attributionFor(object:Record<string,unknown>):Attribution|undefined{

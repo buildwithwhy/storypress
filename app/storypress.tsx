@@ -26,7 +26,8 @@ import { createVoiceSession, type VoicePhase } from "../lib/voice-session";
 import { interviewCopy } from "../lib/interview-copy";
 
 import {setupAccount,accountHeaders,accountRequest,signOut,type AccountConfig} from "../lib/account-client";
-import {configureGrowth,trackGrowth} from "../lib/growth";
+import {configureGrowth,trackGrowth,growthConsent,setGrowthConsent,type GrowthConsent} from "../lib/growth";
+import {analyticsCopy} from "../lib/analytics-copy";
 import {initialAttempt,markInput,takeStart} from "../lib/story-start";
 import {Sharing} from "./sharing";
 import {HeaderAccount} from "./header-account";
@@ -223,6 +224,15 @@ function Storypress({account,flushDraft,patchBilling}:{account:AccountConfig;flu
  const p = photoCopy[story.language];
  const f = flowCopy[story.language];
  const sc=saveCopy[story.language];
+ // Optional analytics is opt-in (docs/GROWTH-ENGINE.md): 'off' until the
+ // services payload says the growth engine is configured, then 'ask' until
+ // the visitor chooses. The notice sits in the page flow and covers nothing;
+ // the footer control reopens it so the choice can be changed.
+ const [analytics,setAnalytics]=useState<ReturnType<typeof growthConsent>>('off');
+ const [analyticsOpen,setAnalyticsOpen]=useState(false);
+ const ac=analyticsCopy[story.language];
+ function chooseAnalytics(choice:GrowthConsent){setGrowthConsent(choice);setAnalytics(growthConsent());}
+ const analyticsNotice=(chosen:boolean)=><div className="message analytics-notice no-print" role="region" aria-label={ac.title} id={chosen?'analytics-preferences':undefined}><p>{chosen&&<strong role="status">{analytics==='granted'?ac.on:ac.off} </strong>}{ac.body}</p><div><button type="button" onClick={()=>chooseAnalytics('granted')}>{ac.allow}</button><button type="button" onClick={()=>chooseAnalytics('denied')}>{ac.decline}</button></div></div>;
  const sample = sampleEditions[story.language];
  const words = originalWords(story);
  useEffect(()=>{
@@ -280,7 +290,7 @@ function Storypress({account,flushDraft,patchBilling}:{account:AccountConfig;flu
    setDraftOffer(loaded.offer??null);
    applyLoadedDraft(loaded,!!account.user);
   }catch{setSaveError(true);}
-  setReady(true);void accountHeaders().then(headers=>fetch('/api/story',{headers})).then(r=>r.json()).then(data=>{setServices(data);setMode(bootInputMode(restoredMode.current,data.liveVoice));configureGrowth(data.growth?.sdkUrl);}).catch(()=>configureGrowth(null));
+  setReady(true);void accountHeaders().then(headers=>fetch('/api/story',{headers})).then(r=>r.json()).then(data=>{setServices(data);setMode(bootInputMode(restoredMode.current,data.liveVoice));configureGrowth(data.growth?.sdkUrl);setAnalytics(growthConsent());}).catch(()=>configureGrowth(null));
  }, []);
  // A resumed session returns the narrator to their typing spot: focus the
  // editor and bring it into view once it renders. Runs once per resume —
@@ -763,6 +773,7 @@ function Storypress({account,flushDraft,patchBilling}:{account:AccountConfig;flu
   {checkoutNotice&&<div className="message no-print" role="status">{checkoutNotice==='confirmed'?(checkoutPackSize?paywallCopy[story.language].packConfirmed.replace('{size}',String(checkoutPackSize)):paywallCopy[story.language].checkoutConfirmed):paywallCopy[story.language].checkoutPending}{checkoutNotice==='confirmed'&&<button className="text-button start-new-story" onClick={()=>{setCheckoutNotice('');setCheckoutPackSize(null);void startFresh();}}>{purchaseCopy[story.language].startNewStoryCta}</button>}<button onClick={()=>{setCheckoutNotice('');setCheckoutPackSize(null);}} aria-label="Dismiss message"><X size={18}/></button></div>}
   {/* §D3: the header menu's sign-out confirms through the shared dialog. */}
   {menuSignOut&&<ConfirmDialog title={sharingCopy[story.language].confirmLogout} confirmLabel={sharingCopy[story.language].logout} cancelLabel={cc.cancel} onConfirm={()=>void menuLogout()} onCancel={()=>setMenuSignOut(false)}/>}
+  {analytics==='ask'&&analyticsNotice(false)}
   {stage === "home" && <main className="home">
    <section className="intro"><p className="eyebrow"><span/> {d.eyebrow}</p><h1>{story.language === "zh" ? <>每个人生，<br/>都值得<span>上头版。</span></> : story.language === "es" ? <>Toda vida merece<br/><span>su portada.</span></> : <>Every life has<br/>a <span>front page.</span></>}</h1><p className="intro-text">{story.language === "zh" ? "聊聊你的回忆，找回那个世界。我们一起把它变成一份值得珍藏、分享的作品。" : story.language === "es" ? "Cuenta un recuerdo. Redescubre su mundo. Juntos crearemos un recuerdo para conservar y compartir." : "Tell a memory. Rediscover its world. Together, we’ll turn it into a keepsake worth sharing."}</p>
     <StoryStart language={story.language} disabled={interactionBusy||correcting||!!account.sampleOnly} hasDraft={hasStoryContent(story)} needsSignIn={!!account.supabase&&!account.user} fromShared={!!sharedEntryLanguage(location.search)} limitReached={limitReached} freeLimit={account.billing.freeStoryLimit} onUpgrade={openPricing} onStart={(photo,prompt)=>void startFresh(photo,prompt)} onContinue={()=>story.paper?void flushThenNavigate("paper"):void begin()} onSignIn={()=>{setAccountContext('account');void openAccount();}}>
@@ -814,7 +825,8 @@ function Storypress({account,flushDraft,patchBilling}:{account:AccountConfig;flu
   {stage!=='home'&&stage!=='pricing'&&stage!=='legal'&&<Recordings owner={account.user?.id||'guest'} story={story} pending={pendingRecordings.filter(r=>r.collection===story.recordingCollectionId)} onResolved={id=>setPendingRecordings(rows=>rows.filter(r=>r.id!==id))}/>}
   <input ref={file} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={e=>{const f=e.target.files?.[0]; if(f) void addPhoto(f);e.target.value="";}}/>
   <MobileActionBar actions={mobileActions} visible={stage === "tell" && !showSample && !showAccount && !correcting}/>
-  <footer className="site-footer no-print"><span>{d.footer}</span><nav className="footer-legal" aria-label={legalCopy[story.language].links.terms + ' · ' + legalCopy[story.language].links.privacy + ' · ' + legalCopy[story.language].links.refunds}>{(['terms','privacy','refunds'] as const).map((p,i)=><button type="button" key={p} onClick={()=>openLegal(p)}>{i>0 && ' · '}{legalCopy[story.language].links[p]}</button>)}</nav><span>ONCE &amp; OURS <Asterisk size={12}/> EST. 2026</span></footer>
+  {analyticsOpen&&(analytics==='granted'||analytics==='denied')&&analyticsNotice(true)}
+  <footer className="site-footer no-print"><span>{d.footer}</span><nav className="footer-legal" aria-label={legalCopy[story.language].links.terms + ' · ' + legalCopy[story.language].links.privacy + ' · ' + legalCopy[story.language].links.refunds}>{(['terms','privacy','refunds'] as const).map((p,i)=><button type="button" key={p} onClick={()=>openLegal(p)}>{i>0 && ' · '}{legalCopy[story.language].links[p]}</button>)}{(analytics==='granted'||analytics==='denied')&&<button type="button" aria-expanded={analyticsOpen} aria-controls="analytics-preferences" onClick={()=>setAnalyticsOpen(open=>!open)}>{' · '}{ac.preferences}</button>}</nav><span>ONCE &amp; OURS <Asterisk size={12}/> EST. 2026</span></footer>
   {(showSetup || showOriginal) && <div className="modal-backdrop no-print" onClick={()=>{setShowSetup(false);setShowOriginal(false);}}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="dialog-title" onClick={e=>e.stopPropagation()}><button className="icon-button close" aria-label="Close" onClick={()=>{setShowSetup(false);setShowOriginal(false);}}><X size={21}/></button>{showOriginal ? <><p className="eyebrow">{d.asTold}</p><h2 id="dialog-title">{d.original}</h2>{words.map((w,i)=><p key={i} className="original-turn">{w}</p>)}<button className="secondary" onClick={exportOriginal}><Download size={16}/>{d.downloadWords}</button></> : null}</section></div>}
  </div>;
 }

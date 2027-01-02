@@ -208,3 +208,9 @@
 .notfound .intro-text{max-width:460px}
 .notfound-actions{display:flex;align-items:center;gap:26px;margin-top:28px;flex-wrap:wrap}
 @media(max-width:800px){.notfound{padding:40px 25px 50px}.notfound h1{font-size:38px}}
+/* Optional-analytics consent notice (docs/GROWTH-ENGINE.md): a strip in the page flow, never over it, with two equal choices. */
+.analytics-notice{flex-wrap:wrap;gap:10px 20px;align-items:center;background:#f3f3e8;border:1px solid #d8dccd;color:#4c5a50;line-height:1.6}
+.analytics-notice p{flex:1 1 320px;margin:0}
+.analytics-notice div{display:flex;gap:10px;margin-left:auto}
+.analytics-notice button{margin:0;min-height:44px;padding:8px 18px;border:1px solid #cbd2c4;border-radius:7px;background:#fafbf6;font-size:13px;font-weight:550;white-space:nowrap}
+.analytics-notice button:hover{background:#edf1e7}

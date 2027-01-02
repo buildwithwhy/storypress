@@ -2,7 +2,7 @@ import {z} from 'zod';
 import {db,identity,sameOrigin,billingConfigured,billingStatus,supabase,json,packCreditsForPrice,type Bindings} from './storage';
 import {ServiceError} from '../lib/providers';
 import {legalCopy} from '../lib/legal-copy';
-import {cleanAttribution,ATTRIBUTION_KEYS,type Attribution} from '../lib/growth';
+import {cleanAttribution,attributionMetadata,type Attribution} from '../lib/growth';
 import {reportGrowthEvent} from './growth';
 
 // Paywall §3 — the money path: checkout sessions, the webhook-lag status
@@ -61,12 +61,11 @@ async function createCheckoutSession(env:Bindings,userId:string,email:string,mod
  // buyer's app language (en/zh/es).
  const form=new URLSearchParams({mode,'line_items[0][price]':priceFor(env,mode,plan),'line_items[0][quantity]':'1',allow_promotion_codes:'true',success_url:`${origin}/?billing_checkout={CHECKOUT_SESSION_ID}`,cancel_url:origin+'/',client_reference_id:userId,'metadata[userId]':userId,'consent_collection[terms_of_service]':'required','custom_text[terms_of_service_acceptance][message]':legalCopy[language].checkoutConsentLabel,locale:language});
  if(email)form.set('customer_email',email);
- // Growth engine attribution (docs/GROWTH-ENGINE.md): the landing's UTMs,
- // already cleaned to known keys, ride the session's metadata so the verified
- // webhook can attribute the purchase — and the subscription's, for renewals.
- for(const key of ATTRIBUTION_KEYS){
-  const value=attribution[key];
-  if(!value)continue;
+ // Growth engine attribution (docs/GROWTH-ENGINE.md): the landing's UTMs and
+ // its landing_seen marker, already cleaned to known keys, ride the session's
+ // metadata so the verified webhook can attribute the purchase — and the
+ // subscription's, for renewals.
+ for(const [key,value] of attributionMetadata(attribution)){
   form.set(`metadata[${key}]`,value);
   if(mode==='subscription')form.set(`subscription_data[metadata][${key}]`,value);
  }
