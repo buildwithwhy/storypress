@@ -54,7 +54,7 @@ export function PhoneSignIn({language,disabled,onPrepareSignIn,onPending}:{langu
  async function run(action:'send'|'verify'){
   if(inFlight.current||disabled||(action==='send'&&Date.now()<retryAt))return;
   const parsed=action==='send'?normalizePhone(phone,country):null;
-  if(parsed&&!parsed.ok){setError(c.invalidNumber);return;}
+  if(parsed&&!parsed.ok){setError(parsed.reason==='unsupported'?c.unsupportedRegion:c.invalidNumber);return;}
   inFlight.current=true;setBusy(action);onPending(true);setError('');
   let cancel:(()=>void)|undefined;
   try{

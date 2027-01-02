@@ -17,7 +17,7 @@ import {build} from 'esbuild';
 // the Stripe checkout API. `settingsMode` flips the hidden-when-disabled rule.
 let settingsMode='enabled';
 const stripeCalls=[];
-const PHONE_ONLY_USER={id:'11111111-1111-4111-8111-111111111111',phone:'+8613800138000'};
+const PHONE_ONLY_USER={id:'11111111-1111-4111-8111-111111111111',phone:'+85291234567'};
 const accessToken='fixture.'+Buffer.from(JSON.stringify({sub:PHONE_ONLY_USER.id,exp:Math.floor(Date.now()/1000)+3600})).toString('base64url')+'.signature';
 globalThis.location={origin:'https://phone-fixture.example.test'};
 globalThis.fetch=async(input,init={})=>{
@@ -48,7 +48,6 @@ const cases=[
  ['(650) 555-1234','US','+16505551234'],
  ['612 345 678','ES','+34612345678'],
  ['55 1234 5678','MX','+525512345678'],
- ['138 0013 8000','CN','+8613800138000'],
  ['9123 4567','HK','+85291234567'],
  ['912 345 678','TW','+886912345678'],
  ['9123 4567','SG','+6591234567'],
@@ -61,6 +60,14 @@ for(const [raw,country,e164] of cases){
 for(const bad of ['','07911','123456789012345','not a phone','+44 1234']){
  assert.equal(lib.normalizePhone(bad,'GB').ok,false,`"${bad}" must be refused`);
 }
+// Mainland China (+86) is unsupported in this version: refused with its own
+// reason whether typed in national or international form, and absent from the
+// picker, so no code is ever requested for it.
+for(const [raw,country] of [['138 0013 8000','CN'],['+86 138 0013 8000','GB'],['+8613800138000','US']]){
+ const parsed=lib.normalizePhone(raw,country);
+ assert.ok(!parsed.ok&&parsed.reason==='unsupported',`${raw} is refused as an unsupported region`);
+}
+assert.equal(lib.normalizePhone('07911','GB').reason,'invalid','a malformed number stays invalid, not unsupported');
 // An international prefix typed by hand wins over the picker's country.
 const typed=lib.normalizePhone('+821012345678','GB');
 assert.ok(typed.ok&&typed.e164==='+821012345678','explicit + prefix wins over the picker');
@@ -72,10 +79,11 @@ assert.equal(lib.defaultCountry('es',['es-MX']),'MX');
 assert.equal(lib.defaultCountry('es',['es-ES']),'ES');
 assert.equal(lib.defaultCountry('zh',['zh-TW']),'TW');
 assert.equal(lib.defaultCountry('zh',['zh-HK']),'HK');
-assert.equal(lib.defaultCountry('zh',['zh-CN','en']),'CN');
+assert.equal(lib.defaultCountry('zh',['zh-CN','en-US']),'US','zh-CN is not mapped; the next locale wins');
+assert.equal(lib.defaultCountry('zh',['zh-CN']),'GB','a zh-CN-only browser falls back, never to CN');
 assert.equal(lib.defaultCountry('en',['fr-FR','en-US']),'US','first mapped locale wins');
 assert.equal(lib.defaultCountry('en',[]),'GB');
-assert.equal(lib.defaultCountry('zh',[]),'CN');
+assert.equal(lib.defaultCountry('zh',[]),'GB');
 assert.equal(lib.defaultCountry('es',[]),'ES');
 // Masking: calling code visible, only the tail digits readable.
 const masked=lib.maskPhone('+447911123456');
@@ -86,8 +94,9 @@ assert.equal(lib.maskPhone(''),'');
 // The featured markets lead the picker; the full dialling region list follows.
 const list=lib.phoneCountriesSorted('en');
 assert.equal(list[0].code,'GB');
-for(const code of ['US','ES','MX','CN','HK','TW','SG'])assert.ok(list.findIndex(e=>e.code===code)<8,`${code} stays featured`);
+for(const code of ['US','ES','MX','HK','TW','SG'])assert.ok(list.findIndex(e=>e.code===code)<8,`${code} stays featured`);
 assert.ok(list.length>150,'the full country list is present');
+for(const language of ['en','zh','es'])assert.ok(!lib.phoneCountriesSorted(language).some(e=>e.code==='CN'),`mainland China is not offered in the ${language} picker`);
 assert.equal(lib.countryName('GB','zh'),'英国');
 
 // ---- 2 + 3. Client behavior against the fixture ----------------------------
@@ -131,7 +140,7 @@ await client.verifyPhoneCode('+447911123456','123 456');
 assert.equal(captured.verify.phone,'+447911123456','verification uses the phone');
 assert.equal(captured.verify.token,'123456','verification uses the digits-only token');
 assert.equal(captured.verify.type,'sms','verification verifies as type sms');
-assert.ok(observed.some(next=>next?.id===PHONE_ONLY_USER.id&&next?.phone==='+8613800138000'),'the signed-in account carries the phone');
+assert.ok(observed.some(next=>next?.id===PHONE_ONLY_USER.id&&next?.phone==='+85291234567'),'the signed-in account carries the phone');
 const accountUser=observed[observed.length-1];
 assert.equal(accountUser.email||'','','a phone-only account has no email');
 

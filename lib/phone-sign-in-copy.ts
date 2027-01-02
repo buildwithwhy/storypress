@@ -9,7 +9,7 @@ export interface PhoneSignInCopy{
  send:string;sendWhatsapp:string;sending:string;
  sent:string;sentTo:string;viaSms:string;viaWhatsapp:string;inbox:string;
  code:string;verify:string;verifying:string;resend:string;wait:string;seconds:string;change:string;
- invalid:string;limited:string;unavailable:string;failed:string;codeHelp:string;invalidNumber:string;
+ invalid:string;limited:string;unavailable:string;failed:string;codeHelp:string;invalidNumber:string;unsupportedRegion:string;
  whatsapp:string;backToSms:string;
 }
 export const phoneSignInCopy:Record<Language,PhoneSignInCopy>={
@@ -18,7 +18,7 @@ export const phoneSignInCopy:Record<Language,PhoneSignInCopy>={
   send:'Send me a code',sendWhatsapp:'Send me a code on WhatsApp',sending:'Sending your code…',
   sent:'Check your messages',sentTo:'We sent a sign-in code to',viaSms:'by text message',viaWhatsapp:'on WhatsApp',inbox:'Enter it here to continue.',
   code:'Sign-in code',verify:'Verify and continue',verifying:'Signing you in…',resend:'Send a new code',wait:'Send again in',seconds:'seconds',change:'Use a different number',
-  invalid:'That code is incorrect or has expired. Check the latest message or request a new code.',limited:'Too many codes requested right now. Wait a little before trying again, or continue with Google.',unavailable:'Phone sign-in is temporarily unavailable. Your draft is safe; you can try again or continue with Google.',failed:'We couldn’t complete sign-in. Your draft is safe. Please try again.',codeHelp:'Enter the numbers from the message.',invalidNumber:'That number doesn’t look valid. Check the country and the number, then try again.',
+  invalid:'That code is incorrect or has expired. Check the latest message or request a new code.',limited:'Too many codes requested right now. Wait a little before trying again, or continue with Google.',unavailable:'Phone sign-in is temporarily unavailable. Your draft is safe; you can try again or continue with Google.',failed:'We couldn’t complete sign-in. Your draft is safe. Please try again.',codeHelp:'Enter the numbers from the message.',invalidNumber:'That number doesn’t look valid. Check the country and the number, then try again.',unsupportedRegion:'We can’t send texts to mainland China (+86) numbers yet. Please continue with email or Google instead.',
   whatsapp:'Send by WhatsApp instead',backToSms:'Send by text message (SMS) instead'
  },
  zh:{
@@ -26,7 +26,7 @@ export const phoneSignInCopy:Record<Language,PhoneSignInCopy>={
   send:'发送验证码',sendWhatsapp:'通过 WhatsApp 发送验证码',sending:'正在发送验证码……',
   sent:'请查收验证码',sentTo:'登录验证码已发送至',viaSms:'（短信）',viaWhatsapp:'（WhatsApp）',inbox:'在这里输入验证码即可继续。',
   code:'登录验证码',verify:'验证并继续',verifying:'正在登录……',resend:'重新发送验证码',wait:'重新发送还需',seconds:'秒',change:'使用其他手机号',
-  invalid:'验证码不正确或已过期。请查看最新短信，或重新获取验证码。',limited:'目前验证码请求过多。请稍后重试，或使用 Google 登录。',unavailable:'手机号登录暂时不可用。草稿已保留，你可以重试或使用 Google 登录。',failed:'未能完成登录，草稿已保留。请重试。',codeHelp:'请输入短信中的数字验证码。',invalidNumber:'手机号码格式似乎不正确。请检查国家/地区和号码后重试。',
+  invalid:'验证码不正确或已过期。请查看最新短信，或重新获取验证码。',limited:'目前验证码请求过多。请稍后重试，或使用 Google 登录。',unavailable:'手机号登录暂时不可用。草稿已保留，你可以重试或使用 Google 登录。',failed:'未能完成登录，草稿已保留。请重试。',codeHelp:'请输入短信中的数字验证码。',invalidNumber:'手机号码格式似乎不正确。请检查国家/地区和号码后重试。',unsupportedRegion:'暂时无法向中国大陆（+86）手机号发送短信。请改用邮箱或 Google 登录。',
   whatsapp:'改用 WhatsApp 发送',backToSms:'改用短信（SMS）发送'
  },
  es:{
@@ -34,7 +34,7 @@ export const phoneSignInCopy:Record<Language,PhoneSignInCopy>={
   send:'Enviarme un código',sendWhatsapp:'Enviarme un código por WhatsApp',sending:'Enviando tu código…',
   sent:'Revisa tus mensajes',sentTo:'Enviamos un código de acceso a',viaSms:'por SMS',viaWhatsapp:'por WhatsApp',inbox:'Introdúcelo aquí para continuar.',
   code:'Código de acceso',verify:'Verificar y continuar',verifying:'Iniciando sesión…',resend:'Enviar otro código',wait:'Volver a enviar en',seconds:'segundos',change:'Usar otro número',
-  invalid:'El código es incorrecto o ha caducado. Revisa el último mensaje o solicita otro código.',limited:'Hay demasiadas solicitudes de código. Espera un poco o continúa con Google.',unavailable:'El acceso por teléfono no está disponible ahora. Tu borrador está a salvo; puedes reintentarlo o continuar con Google.',failed:'No pudimos completar el acceso. Tu borrador está a salvo. Inténtalo de nuevo.',codeHelp:'Introduce los números del mensaje.',invalidNumber:'El número no parece válido. Revisa el país y el número e inténtalo de nuevo.',
+  invalid:'El código es incorrecto o ha caducado. Revisa el último mensaje o solicita otro código.',limited:'Hay demasiadas solicitudes de código. Espera un poco o continúa con Google.',unavailable:'El acceso por teléfono no está disponible ahora. Tu borrador está a salvo; puedes reintentarlo o continuar con Google.',failed:'No pudimos completar el acceso. Tu borrador está a salvo. Inténtalo de nuevo.',codeHelp:'Introduce los números del mensaje.',invalidNumber:'El número no parece válido. Revisa el país y el número e inténtalo de nuevo.',unsupportedRegion:'Todavía no podemos enviar SMS a números de China continental (+86). Continúa con tu correo electrónico o con Google.',
   whatsapp:'Enviar por WhatsApp',backToSms:'Enviar por mensaje de texto (SMS)'
  }
 };

@@ -38,7 +38,7 @@ export function AccountPhoneManager({language,email,phone}:{language:Story['lang
   try{
    if(action==='send'){
     const parsed=normalizePhone(phoneInput,country);
-    if(!parsed.ok){setError(c.invalidNumber);return;}
+    if(!parsed.ok){setError(parsed.reason==='unsupported'?c.unsupportedRegion:c.invalidNumber);return;}
     await requestPhoneChange(parsed.e164);setPendingPhone(parsed.e164);
     setMode('phone-code');setCode('');setNow(Date.now());setRetryAt(Date.now()+60000);
    }else if(action==='verify'){

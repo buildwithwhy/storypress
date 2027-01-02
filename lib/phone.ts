@@ -7,13 +7,20 @@ import type {Language} from './story';
 
 // The picker's featured order (founder brief): the app's target markets
 // first, then every other dialling region, name-sorted for the UI language.
-const FEATURED:CountryCode[]=['GB','US','ES','MX','CN','HK','TW','SG'];
+const FEATURED:CountryCode[]=['GB','US','ES','MX','HK','TW','SG'];
+
+// Regions this version cannot text (founder decision Jan 2): mainland China
+// (+86) is a separate future product, and Twilio geo permissions block +86, so
+// the number is kept out of the picker entirely and refused up front with its
+// own message rather than sending a code that never arrives.
+const UNSUPPORTED:CountryCode[]=['CN'];
+export function isUnsupportedRegion(code:CountryCode|undefined):boolean{return !!code&&UNSUPPORTED.includes(code);}
 
 export interface PhoneCountry{code:CountryCode;dial:string;}
 
 let allCache:PhoneCountry[]|null=null;
 function allCountries():PhoneCountry[]{
- if(!allCache)allCache=getCountries().map(code=>({code,dial:getCountryCallingCode(code)}));
+ if(!allCache)allCache=getCountries().filter(code=>!isUnsupportedRegion(code)).map(code=>({code,dial:getCountryCallingCode(code)}));
  return allCache;
 }
 
@@ -52,13 +59,14 @@ export function countryFlag(code:CountryCode):string{
 }
 
 // Browser locale first (en-US → US, zh-TW → TW, es-MX → MX, en-SG → SG …),
-// then the UI language's default (en → GB, zh → CN, es → ES) per the founder
-// brief's ordering.
-const LANGUAGE_FALLBACK:Record<Language,CountryCode>={en:'GB',zh:'CN',es:'ES'};
+// then the UI language's default (en → GB, zh → GB, es → ES). zh-CN is not
+// mapped: mainland China is unsupported in this version, so a zh-CN browser
+// falls through to its next locale or the fallback.
+const LANGUAGE_FALLBACK:Record<Language,CountryCode>={en:'GB',zh:'GB',es:'ES'};
 const REGION_MAP:Record<string,CountryCode>={
  'en-GB':'GB','en-US':'US','en-SG':'SG',
  'es-ES':'ES','es-MX':'MX',
- 'zh-CN':'CN','zh-HK':'HK','zh-TW':'TW','zh-SG':'SG',
+ 'zh-HK':'HK','zh-TW':'TW','zh-SG':'SG',
 };
 export function defaultCountry(language:Language,locales:readonly string[]):CountryCode{
  for(const tag of locales){
@@ -70,7 +78,7 @@ export function defaultCountry(language:Language,locales:readonly string[]):Coun
  return LANGUAGE_FALLBACK[language];
 }
 
-export type PhoneParse={ok:true;e164:string;country:CountryCode}|{ok:false;reason:'invalid'};
+export type PhoneParse={ok:true;e164:string;country:CountryCode}|{ok:false;reason:'invalid'|'unsupported'};
 
 // Accepts anything a person would type into the field — national form
 // ('07911 123456'), international form ('+44 7911 123456'), punctuated — and
@@ -81,6 +89,7 @@ export function normalizePhone(raw:string,country:CountryCode):PhoneParse{
  if(!trimmed)return{ok:false,reason:'invalid'};
  const parsed=parsePhoneNumberFromString(trimmed,country);
  if(!parsed||!parsed.isValid())return{ok:false,reason:'invalid'};
+ if(isUnsupportedRegion(parsed.country)||parsed.countryCallingCode==='86')return{ok:false,reason:'unsupported'};
  return{ok:true,e164:parsed.number,country:parsed.country??country};
 }
 
