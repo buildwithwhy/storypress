@@ -2,8 +2,10 @@
 // events and the browser module. Asserts that the HMAC signature verifies
 // under a re-implementation of the engine's own verifier; that no personal
 // field (or the owner id, email or Stripe customer id) ever enters a payload;
-// that nothing is loaded or sent while the env is unset; that purchase and
-// renewal map from verified Stripe events exactly as documented; that UTMs
+// that nothing is loaded or sent while the env is unset; that optional
+// analytics is opt-in (no script, event or storage write before "allow", and
+// none after "no thanks" or a withdrawal); that purchase and renewal map from
+// verified Stripe events exactly as documented; that UTMs and landing_seen
 // ride checkout metadata; and that the webhook still answers 200 when the
 // engine is down, refusing, or hanging. Every upstream is mocked in-process:
 // no network calls, and every secret below is an obviously fake string.
@@ -21,6 +23,7 @@ import worker from '../dist/server/index.js';
 const bundle=await build({stdin:{contents:`
 export * as client from './lib/growth.ts';
 export * as server from './server/growth.ts';
+export {analyticsCopy} from './lib/analytics-copy.ts';
 `,resolveDir:process.cwd()},bundle:true,write:false,platform:'node',format:'esm'});
 // Self-contained bundle in the OS temp dir: it includes server/storage.ts, whose
 // internal User-Agent string must not land in the repo tree the brand check scans.
@@ -30,7 +33,7 @@ await fs.writeFile(modulePath,bundle.outputFiles[0].text);
 process.on('exit',()=>{try{rmSync(workDir,{recursive:true,force:true});}catch{}});
 // Each query string is a fresh module instance, so browser state starts clean.
 const load=tag=>import(`${modulePath.href}?${tag}`);
-const {client,server}=await load('pure');
+const {client,server,analyticsCopy}=await load('pure');
 
 // ---- The engine's verifier, re-implemented from its src/ingest/hmac.ts ----
 // HMAC-SHA256 of the raw body under the per-client secret, header
@@ -74,7 +77,7 @@ function assertEngineAccepts(batch){
    assert.ok(Number.isInteger(e.value.amount_minor)&&e.value.amount_minor>=0);
    assert.match(e.value.currency,/^[A-Z]{3}$/);
   }
-  for(const value of Object.values(e.attribution??{}))assert.ok(typeof value==='string'&&value.length>0);
+  for(const [key,value] of Object.entries(e.attribution??{}))assert.ok(key==='landing_seen'?value===true:typeof value==='string'&&value.length>0,'attribution holds strings, and landing_seen only as true');
  }
  assert.deepEqual(findPersonalFields(batch),[],'no personal field anywhere in the payload');
 }
@@ -117,6 +120,21 @@ function assertEngineAccepts(batch){
  assert.equal(entry('/','?code=abc'),false,'an OAuth return is not a landing');
  assert.equal(entry('/','','#access_token=abc&type=magiclink'),false,'an email-link return is not a landing');
 
+ assert.deepEqual(client.sdkScriptAttributes(true),{'data-consent':'granted','data-landing':'true','data-view-step':'landing_view'},'a landing carries consent, is marked as one and names the SDK view landing_view');
+ assert.deepEqual(client.sdkScriptAttributes(false),{'data-consent':'granted','data-landing':'false','data-auto-view':'false'},'a late SDK load on a return page is not a landing and sends no view');
+ assert.deepEqual(client.sdkScriptAttributes(true,true),{'data-consent':'granted','data-landing':'false','data-view-step':'landing_view'},'a landing whose campaign link the URL no longer shows is never marked as a no-campaign landing');
+ assert.deepEqual(client.sdkScriptAttributes(false,true),client.sdkScriptAttributes(false));
+ assert.equal(client.campaignHidden({utm_source:'instagram',landing_seen:true},'?utm_source=instagram&x=1'),false,'the URL still shows the campaign');
+ assert.equal(client.campaignHidden({utm_source:'instagram'},''),true,'the app moved on and the URL lost the campaign');
+ assert.equal(client.campaignHidden({utm_source:'instagram'},'?utm_source=facebook'),true);
+ assert.equal(client.campaignHidden({landing_seen:true},''),false,'a landing without a campaign hides nothing');
+
+ assert.match(client.consentRecord('granted'),/^granted:\d{4}-\d{2}-\d{2}$/,'the stored answer is the choice and a date, nothing else');
+ assert.equal(client.consentRecord('denied',new Date('2027-01-02T10:00:00Z')),'denied:2027-01-02');
+ assert.equal(client.parseConsent('granted:2027-01-02'),'granted');
+ assert.equal(client.parseConsent('denied:2027-01-02'),'denied');
+ for(const bad of [null,undefined,'','granted','yes:2027-01-02','granted:2027-01-02:abc',true])assert.equal(client.parseConsent(bad),null,'anything else means no answer yet');
+
  const now=Date.parse('2026-11-24T12:00:00Z');
  assert.equal(client.isFreshSignup({created_at:'2026-11-24T11:58:00Z',email_confirmed_at:'2026-11-24T11:59:50Z',last_sign_in_at:'2026-11-24T11:59:50Z'},now),true,'first sign-in');
  assert.equal(client.isFreshSignup({created_at:'2026-10-01T00:00:00Z',email_confirmed_at:'2026-10-01T00:00:10Z',last_sign_in_at:'2026-11-24T11:59:50Z'},now),false,'returning sign-in');
@@ -125,19 +143,42 @@ function assertEngineAccepts(batch){
 
  assert.deepEqual(client.attributionFromSearch('?utm_source=instagram&utm_content=120200&placement=stories&email=a%40b.c&utm_term=x%40y.z&utm_medium='),{utm_source:'instagram',utm_content:'120200',placement:'stories'},'only known keys; empty or address-like values are dropped');
  assert.deepEqual(client.cleanAttribution({utm_campaign:'a'.repeat(201),utm_id:'ok',name:'Fictional Person'}),{utm_id:'ok'});
+ assert.deepEqual(client.cleanAttribution({landing_seen:true}),{landing_seen:true},'the landing marker is kept without any UTM');
+ assert.deepEqual(client.cleanAttribution({utm_source:'instagram',landing_seen:'true'}),{utm_source:'instagram',landing_seen:true},'Stripe metadata holds it as the string true');
+ for(const bad of [false,'false','yes',1,'TRUE',{}])assert.deepEqual(client.cleanAttribution({landing_seen:bad}),{},'any other marker value means unknown');
+ assert.deepEqual(client.attributionMetadata({utm_source:'instagram',landing_seen:true}),[['utm_source','instagram'],['landing_seen','true']]);
+ assert.deepEqual(client.attributionMetadata({}),[]);
+
+ // The notice copy: every language, every string, same shape.
+ assert.deepEqual(Object.keys(analyticsCopy),['en','zh','es']);
+ for(const copy of Object.values(analyticsCopy)){
+  assert.deepEqual(Object.keys(copy),Object.keys(analyticsCopy.en));
+  for(const text of Object.values(copy))assert.ok(typeof text==='string'&&text.trim().length>0);
+ }
+ // Wiring: asked only while there is no answer, two plain buttons of the
+ // same kind, and a footer control once an answer exists.
+ const app=await fs.readFile(new URL('../app/storypress.tsx',import.meta.url),'utf8');
+ for(const marker of ["{analytics==='ask'&&analyticsNotice(false)}","<button type=\"button\" onClick={()=>chooseAnalytics('granted')}>{ac.allow}</button><button type=\"button\" onClick={()=>chooseAnalytics('denied')}>{ac.decline}</button>","aria-controls=\"analytics-preferences\"","configureGrowth(data.growth?.sdkUrl);setAnalytics(growthConsent());"])assert.ok(app.includes(marker),marker);
 }
 
-// ---- 3. Browser module: unset loads nothing; set loads the SDK and tracks ----
-function fakeBrowser(search='?utm_source=instagram&utm_campaign=launch'){
- const appended=[],tracked=[],store=new Map();
+// ---- 3. Browser module: unset loads nothing; set asks first; only "allow" loads the SDK and tracks ----
+const SDK='https://growth.example.test/sdk.js';
+const SDK_SRC=SDK+'?client=once-and-ours';
+function fakeBrowser(search='?utm_source=instagram&utm_campaign=launch',{consent,session={}}={}){
+ const appended=[],attributes=[],tracked=[],store=new Map(Object.entries(session)),local=new Map(consent?[['growth.consent',consent]]:[]);
+ let localReads=0;
+ const storage=map=>({getItem:k=>map.has(k)?map.get(k):null,setItem:(k,v)=>map.set(k,String(v)),removeItem:k=>map.delete(k),key:i=>[...map.keys()][i]??null,get length(){return map.size;}});
  globalThis.location={pathname:'/',search,hash:''};
- globalThis.sessionStorage={getItem:k=>store.has(k)?store.get(k):null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)};
+ globalThis.sessionStorage=storage(store);
+ globalThis.localStorage={...storage(local),getItem:k=>{localReads++;return local.has(k)?local.get(k):null;}};
  globalThis.window=globalThis;
  delete globalThis.growth;
- globalThis.document={head:{appendChild:script=>{appended.push(script.src);globalThis.growth={track:(stage,step,extra)=>tracked.push({stage,step,extra})};queueMicrotask(()=>script.onload?.());}},createElement:()=>({})};
- return {appended,tracked,store};
+ globalThis.document={head:{appendChild:script=>{appended.push(script.src);attributes.push(script.attributes);globalThis.growth={track:(stage,step,extra)=>tracked.push({stage,step,extra})};queueMicrotask(()=>script.onload?.());}},createElement:()=>{const set={};return {attributes:set,setAttribute:(name,value)=>{set[name]=String(value);}};}};
+ return {appended,attributes,tracked,store,local,localReads:()=>localReads};
 }
 const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
+const LANDING={'data-consent':'granted','data-landing':'true','data-view-step':'landing_view'};
+const untouched=(browser,message)=>{assert.deepEqual(browser.appended,[],message+': no script');assert.deepEqual(browser.tracked,[],message+': no event');assert.equal(browser.store.size,0,message+': nothing in sessionStorage');};
 {
  const browser=fakeBrowser();
  const g=(await load('unset')).client;
@@ -145,37 +186,137 @@ const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
  g.trackGrowth('signup');
  g.configureGrowth(undefined);
  g.trackGrowth('story_completed');g.trackGrowth('checkout_opened');
+ g.setGrowthConsent('granted');// no engine, no notice: an answer cannot switch anything on
  await tick();
  assert.deepEqual(browser.appended,[],'unset SDK URL: no script is ever loaded');
  assert.deepEqual(browser.tracked,[],'unset SDK URL: nothing is tracked');
  assert.equal(g.checkoutAttribution(),undefined,'unset: checkout carries no attribution');
  assert.equal(browser.store.size,0,'unset: nothing is written to storage');
+ assert.equal(browser.local.size+browser.localReads(),0,'unset: localStorage is neither read nor written');
+ assert.equal(g.growthConsent(),'off','unset: no notice and no footer control');
 }
 {
+ // Configured, no answer yet: nothing at all until "allow", then the landing is still right.
  const browser=fakeBrowser();
- const g=(await load('set')).client;
+ const g=(await load('ask')).client;
  g.captureGrowthEntry();
- g.trackGrowth('signup');// before the services payload arrives: queued
- g.configureGrowth('https://growth.example.test/sdk.js');
+ g.trackGrowth('signup');// before the services payload arrives: queued in memory
+ g.configureGrowth(SDK);
+ assert.equal(g.growthConsent(),'ask','configured with no stored answer: the notice is shown');
+ g.trackGrowth('story_completed');g.trackGrowth('story_completed');
  await tick();
- assert.deepEqual(browser.appended,['https://growth.example.test/sdk.js?client=once-and-ours'],'one first-party script on an entry page');
- g.trackGrowth('story_completed');g.trackGrowth('story_completed');g.trackGrowth('checkout_opened');
+ untouched(browser,'before an answer');
+ assert.equal(browser.local.size,0,'before an answer: nothing in localStorage either');
+ assert.equal(g.checkoutAttribution(),undefined,'before an answer: checkout carries no attribution');
+ g.setGrowthConsent('granted');
+ assert.equal(g.growthConsent(),'granted');
  await tick();
- assert.deepEqual(browser.tracked.map(t=>[t.stage,t.step]),[['signup','signup'],['story_completed','story_completed'],['checkout_opened','checkout_opened']],'each step once per tab per day, with an explicit step');
+ assert.deepEqual(browser.appended,[SDK_SRC],'allow: one first-party script on an entry page');
+ assert.deepEqual(browser.attributes,[LANDING],'allow on the landing page load: consent, landing and the landing_view name');
+ g.trackGrowth('story_completed');g.trackGrowth('checkout_opened');
+ await tick();
+ assert.deepEqual(browser.tracked.map(t=>[t.stage,t.step]),[['signup','signup'],['story_completed','story_completed'],['checkout_opened','checkout_opened']],'steps queued before the answer are sent on allow; each step once per tab per day, with an explicit step');
  for(const t of browser.tracked)assert.equal(t.extra,undefined,'no extra context is attached');
- assert.deepEqual(g.checkoutAttribution(),{utm_source:'instagram',utm_campaign:'launch'},'landing UTMs are kept for checkout');
+ assert.deepEqual(g.checkoutAttribution(),{utm_source:'instagram',utm_campaign:'launch',landing_seen:true},'landing UTMs and the landing marker are kept for checkout');
  assert.equal(browser.appended.length,1,'the script loads once');
+ assert.deepEqual([...browser.local.keys()],['growth.consent'],'the answer is the only localStorage key');
+ assert.match(browser.local.get('growth.consent'),/^granted:\d{4}-\d{2}-\d{2}$/,'and it holds the choice and a date, no identifier');
+ // Withdrawal: stop sending, clear this tab's growth keys (the SDK's too), keep everything else.
+ browser.store.set('growth.sid.2027-01-02','0123456789abcdef0123456789abcdef');browser.store.set('growth.attr','{"utm_source":"instagram"}');browser.store.set('draft','kept');
+ const before=browser.tracked.length;
+ g.trackGrowth('story_started');// in flight when the visitor withdraws
+ g.setGrowthConsent('denied');
+ g.trackGrowth('story_started');g.trackGrowth('signup');
+ await tick();
+ assert.equal(browser.tracked.length,before,'withdrawn: the loaded SDK is no longer called, even for a step already in flight');
+ assert.deepEqual([...browser.store.keys()],['draft'],'withdrawn: every growth key leaves sessionStorage, nothing else does');
+ assert.equal(g.checkoutAttribution(),undefined,'withdrawn: checkout carries no attribution');
+ assert.match(browser.local.get('growth.consent'),/^denied:\d{4}-\d{2}-\d{2}$/);
+ assert.equal(browser.appended.length,1,'withdrawn: nothing is loaded again');
+ // Allowing again in the same page resumes, without repeating a step.
+ g.setGrowthConsent('granted');g.trackGrowth('signup');g.trackGrowth('story_started');
+ await tick();
+ assert.deepEqual(browser.tracked.slice(before).map(t=>t.step),['story_started']);
+ assert.deepEqual(g.checkoutAttribution(),{utm_source:'instagram',utm_campaign:'launch',landing_seen:true});
+}
+{
+ // "No thanks": the queue is dropped, nothing loads, only the answer is stored.
+ const browser=fakeBrowser();
+ const g=(await load('decline')).client;
+ g.captureGrowthEntry();
+ g.trackGrowth('signup');
+ g.configureGrowth(SDK);
+ g.setGrowthConsent('denied');
+ g.trackGrowth('story_completed');g.trackGrowth('checkout_opened');
+ await tick();
+ untouched(browser,'declined');
+ assert.equal(g.growthConsent(),'denied');
+ assert.equal(g.checkoutAttribution(),undefined,'declined: checkout carries no attribution');
+ assert.deepEqual([...browser.local.keys()],['growth.consent']);
+}
+{
+ // A stored "no thanks" on a later visit: not asked again, nothing happens.
+ const browser=fakeBrowser(undefined,{consent:'denied:2026-12-01'});
+ const g=(await load('denied')).client;
+ g.captureGrowthEntry();g.trackGrowth('signup');g.configureGrowth(SDK);g.trackGrowth('story_completed');
+ await tick();
+ untouched(browser,'stored no thanks');
+ assert.equal(g.growthConsent(),'denied');
+ assert.equal(browser.local.get('growth.consent'),'denied:2026-12-01','the stored answer is not rewritten');
+}
+{
+ // A stored "allow", landing without a campaign link: direct or organic, and checkout says so.
+ const browser=fakeBrowser('',{consent:'granted:2026-12-01'});
+ const g=(await load('organic')).client;
+ g.captureGrowthEntry();g.configureGrowth(SDK);
+ await tick();
+ assert.deepEqual(browser.attributes,[LANDING]);
+ assert.deepEqual(g.checkoutAttribution(),{landing_seen:true},'the landing marker is sent even with no UTMs');
 }
 {
  // A Stripe return is not an entry page: nothing loads until a step needs it.
- const browser=fakeBrowser('?billing_checkout=cs_test_abcdefgh');
+ const browser=fakeBrowser('?billing_checkout=cs_test_abcdefgh',{consent:'granted:2026-12-01'});
  const g=(await load('return')).client;
  g.captureGrowthEntry();
- g.configureGrowth('https://growth.example.test/sdk.js');
+ g.configureGrowth(SDK);
  await tick();
  assert.deepEqual(browser.appended,[],'no eager load (and so no view) on a return');
+ g.trackGrowth('signup');
+ await tick();
+ assert.deepEqual(browser.appended,[SDK_SRC],'a step on a return page loads the SDK');
+ assert.deepEqual(browser.attributes,[{'data-consent':'granted','data-landing':'false','data-auto-view':'false'}],'and that late load is not a landing and sends no view of its own');
+ assert.deepEqual(browser.tracked.map(t=>t.step),['signup']);
+ assert.equal(g.checkoutAttribution(),undefined,'a tab whose landing was never observed stays unknown: no UTMs and no landing marker');
 }
-for(const key of ['location','sessionStorage','document','growth'])delete globalThis[key];
+{
+ // A return in a tab whose landing was observed keeps that landing's record.
+ fakeBrowser('?billing_checkout=cs_test_abcdefgh',{consent:'granted:2026-12-01',session:{'growth.attribution':'{"utm_source":"instagram","landing_seen":true}'}});
+ const g=(await load('return-known')).client;
+ g.captureGrowthEntry();g.configureGrowth(SDK);
+ assert.deepEqual(g.checkoutAttribution(),{utm_source:'instagram',landing_seen:true});
+}
+{
+ // The visitor read /pricing before allowing: the URL lost the campaign link,
+ // so the SDK must not be told this was a landing without one.
+ const browser=fakeBrowser();
+ const g=(await load('moved')).client;
+ g.captureGrowthEntry();g.configureGrowth(SDK);
+ globalThis.location={pathname:'/pricing',search:'',hash:''};
+ g.setGrowthConsent('granted');
+ await tick();
+ assert.deepEqual(browser.attributes,[{'data-consent':'granted','data-landing':'false','data-view-step':'landing_view'}]);
+ assert.deepEqual(g.checkoutAttribution(),{utm_source:'instagram',utm_campaign:'launch',landing_seen:true},'checkout still carries the landing the app captured');
+}
+{
+ // Reloading the home page in a tab that arrived from a campaign keeps the campaign.
+ const browser=fakeBrowser('',{consent:'granted:2026-12-01',session:{'growth.attribution':'{"utm_source":"instagram","landing_seen":true}'}});
+ const g=(await load('reload')).client;
+ g.captureGrowthEntry();g.configureGrowth(SDK);
+ await tick();
+ assert.deepEqual(browser.attributes,[{'data-consent':'granted','data-landing':'false','data-view-step':'landing_view'}]);
+ assert.deepEqual(g.checkoutAttribution(),{utm_source:'instagram',landing_seen:true});
+}
+for(const key of ['location','sessionStorage','localStorage','document','growth'])delete globalThis[key];
 delete globalThis.window;
 
 // ---- 4. Webhooks through the bundled worker ----
@@ -204,9 +345,9 @@ const sign=raw=>{const t=Math.floor(Date.now()/1000);return `t=${t},v1=${createH
 const webhook=(event,env)=>{const raw=JSON.stringify(event);return worker.fetch(new Request(`${base}/api/stripe-webhook`,{method:'POST',headers:{'Content-Type':'application/json','stripe-signature':sign(raw)},body:raw}),env);};
 const ok=(fragment,data=[{}])=>({data,check:url=>assert.ok(url.includes(fragment),`expected ${fragment}, got ${url}`)});
 const created=1795000000;
-const subscriptionCheckout=(id,extra={})=>({id,type:'checkout.session.completed',created,data:{object:{id:'cs_sub',mode:'subscription',payment_status:'paid',amount_total:999,currency:'usd',customer:'cus_private',customer_details:{email,name:'Fictional Person'},metadata:{userId:user,utm_source:'instagram',utm_medium:'paid',utm_campaign:'launch',utm_content:'120200',utm_term:'120201',utm_id:'120202',placement:'instagram_stories'},consent:{terms_of_service:'accepted'},...extra}}});
+const subscriptionCheckout=(id,extra={})=>({id,type:'checkout.session.completed',created,data:{object:{id:'cs_sub',mode:'subscription',payment_status:'paid',amount_total:999,currency:'usd',customer:'cus_private',customer_details:{email,name:'Fictional Person'},metadata:{userId:user,utm_source:'instagram',utm_medium:'paid',utm_campaign:'launch',utm_content:'120200',utm_term:'120201',utm_id:'120202',placement:'instagram_stories',landing_seen:'true'},consent:{terms_of_service:'accepted'},...extra}}});
 const packCheckout=(id,session)=>({id,type:'checkout.session.completed',created,data:{object:{id:session,mode:'payment',payment_status:'paid',amount_total:1200,currency:'usd',customer:'cus_private',customer_details:{email},metadata:{userId:user},consent:{terms_of_service:'accepted'}}}});
-const invoice=(id,billing_reason)=>({id,type:'invoice.paid',created,data:{object:{id:'in_mock',billing_reason,subscription:'sub_mock',customer:'cus_private',customer_email:email,amount_paid:999,currency:'usd',metadata:{userId:user},subscription_details:{metadata:{utm_source:'instagram',utm_campaign:'launch'}},lines:{data:[{period:{end:created+2592000}}]}}}});
+const invoice=(id,billing_reason)=>({id,type:'invoice.paid',created,data:{object:{id:'in_mock',billing_reason,subscription:'sub_mock',customer:'cus_private',customer_email:email,amount_paid:999,currency:'usd',metadata:{userId:user},subscription_details:{metadata:{utm_source:'instagram',utm_campaign:'launch',landing_seen:'true'}},lines:{data:[{period:{end:created+2592000}}]}}}});
 const subscriptionWrites=[ok('storypress_billing_events?on_conflict=event_id'),ok('storypress_tos_agreements?on_conflict=checkout_session_id'),ok('storypress_entitlements?on_conflict=owner_id')];
 const packWrites=session=>[ok('storypress_billing_events?on_conflict=event_id'),ok('storypress_tos_agreements?on_conflict=checkout_session_id'),{data:{data:[{price:{id:'mock-price-pack-30'}}]},check:url=>assert.ok(url.includes(`/v1/checkout/sessions/${session}/line_items`))},ok('storypress_pack_grants?on_conflict=checkout_session_id',[{checkout_session_id:session}])];
 let sent=[];
@@ -236,12 +377,23 @@ try{
   sent=[];queue=[...subscriptionWrites,engineAccepts()];
   const response=await webhook(subscriptionCheckout('evt_sub_1'),growthEnv);
   assert.equal(response.status,200);assert.deepEqual(await response.json(),{received:true});assert.equal(queue.length,0);
-  assert.deepEqual(sent,[{event_id:'evt_sub_1',client:'once-and-ours',stage:'purchase',step:'purchase',occurred_at:new Date(created*1000).toISOString(),value:{amount_minor:999,currency:'USD'},attribution:{utm_source:'instagram',utm_medium:'paid',utm_campaign:'launch',utm_content:'120200',utm_term:'120201',utm_id:'120202',placement:'instagram_stories'},source:'webhook'}]);
+  assert.deepEqual(sent,[{event_id:'evt_sub_1',client:'once-and-ours',stage:'purchase',step:'purchase',occurred_at:new Date(created*1000).toISOString(),value:{amount_minor:999,currency:'USD'},attribution:{landing_seen:true,utm_source:'instagram',utm_medium:'paid',utm_campaign:'launch',utm_content:'120200',utm_term:'120201',utm_id:'120202',placement:'instagram_stories'},source:'webhook'}]);
+  assert.equal(sent[0].attribution.landing_seen,true,'the landing marker reaches the engine as a boolean');
  }
  {
-  // A checkout without UTMs sends no attribution block at all.
+  // A checkout made without consent carried nothing: the money event is still
+  // sent, with no attribution block at all (the engine stores it as unknown).
   sent=[];queue=[...subscriptionWrites,engineAccepts()];
   await webhook(subscriptionCheckout('evt_sub_plain',{metadata:{userId:user}}),growthEnv);
+  assert.equal(sent[0].attribution,undefined);
+  assert.equal(sent[0].stage,'purchase');
+  // A consented landing with no campaign link: the marker alone (organic).
+  sent=[];queue=[...subscriptionWrites,engineAccepts()];
+  await webhook(subscriptionCheckout('evt_sub_organic',{metadata:{userId:user,landing_seen:'true'}}),growthEnv);
+  assert.deepEqual(sent[0].attribution,{landing_seen:true});
+  // Any other marker value is not a marker.
+  sent=[];queue=[...subscriptionWrites,engineAccepts()];
+  await webhook(subscriptionCheckout('evt_sub_marker',{metadata:{userId:user,landing_seen:'false'}}),growthEnv);
   assert.equal(sent[0].attribution,undefined);
  }
  {
@@ -256,7 +408,7 @@ try{
   // Subscription cycle invoice → renewal; the first invoice is not re-sent.
   sent=[];queue=[ok('storypress_billing_events?on_conflict=event_id'),ok('storypress_entitlements?on_conflict=owner_id'),engineAccepts()];
   assert.equal((await webhook(invoice('evt_cycle','subscription_cycle'),growthEnv)).status,200);assert.equal(queue.length,0);
-  assert.deepEqual(sent.map(e=>[e.stage,e.step,e.value,e.attribution]),[['renewal','renewal',{amount_minor:999,currency:'USD'},{utm_source:'instagram',utm_campaign:'launch'}]]);
+  assert.deepEqual(sent.map(e=>[e.stage,e.step,e.value,e.attribution]),[['renewal','renewal',{amount_minor:999,currency:'USD'},{landing_seen:true,utm_source:'instagram',utm_campaign:'launch'}]]);
   queue=[ok('storypress_billing_events?on_conflict=event_id'),ok('storypress_entitlements?on_conflict=owner_id')];
   assert.equal((await webhook(invoice('evt_create','subscription_create'),growthEnv)).status,200);assert.equal(queue.length,0,'subscription_create is counted by its checkout, not sent again');
  }
@@ -306,9 +458,19 @@ try{
     assert.equal(form.get('metadata[utm_term]'),null,'an address-like value is dropped');
     assert.equal(form.get('metadata[email]'),null,'unknown keys are dropped');
     assert.equal(form.get('subscription_data[metadata][utm_source]'),mode==='subscription'?'instagram':null,'subscriptions carry UTMs for their renewals');
+    assert.equal(form.get('metadata[landing_seen]'),'true','the landing marker rides the metadata as the string true');
+    assert.equal(form.get('subscription_data[metadata][landing_seen]'),mode==='subscription'?'true':null);
    }}];
-   const response=await worker.fetch(new Request(`${base}/api/billing`,{method:'POST',headers:{'Content-Type':'application/json',Origin:base,...authorized},body:JSON.stringify({action:'checkout',mode,plan,language:'en',attribution:{utm_source:'instagram',utm_content:'120200',utm_term:'x@y.z',email}})}),growthEnv);
+   const response=await worker.fetch(new Request(`${base}/api/billing`,{method:'POST',headers:{'Content-Type':'application/json',Origin:base,...authorized},body:JSON.stringify({action:'checkout',mode,plan,language:'en',attribution:{utm_source:'instagram',utm_content:'120200',utm_term:'x@y.z',email,landing_seen:true}})}),growthEnv);
    assert.equal(response.status,200);assert.equal(queue.length,0);
+  }
+  // No attribution in the request (no consent, or an unknown landing): no growth metadata at all.
+  for(const body of [{},{attribution:{landing_seen:false}}]){
+   queue=[{data:{id:user,email},check:url=>assert.ok(url.includes('/auth/v1/user'))},{data:{url:'https://checkout.stripe.com/pay/mock'},check:(url,init)=>{
+    const keys=[...new URLSearchParams(init.body).keys()];
+    assert.deepEqual(keys.filter(key=>/utm_|landing_seen|platform|placement/.test(key)),[],'a checkout without attribution adds no growth metadata');
+   }}];
+   assert.equal((await worker.fetch(new Request(`${base}/api/billing`,{method:'POST',headers:{'Content-Type':'application/json',Origin:base,...authorized},body:JSON.stringify({action:'checkout',mode:'payment',plan:'pack30',language:'en',...body})}),growthEnv)).status,200);assert.equal(queue.length,0);
   }
  }
  {
@@ -319,4 +481,4 @@ try{
   assert.deepEqual(configured.growth,{sdkUrl:'https://growth.example.test/sdk.js'});
  }
 }finally{console.error=originalError;}
-console.log('check-growth: ok (engine HMAC verifies, no personal fields, dormant when unset, purchase/renewal mapping, UTMs to checkout metadata, webhook 200 when the engine is down)');
+console.log('check-growth: ok (engine HMAC verifies, no personal fields, dormant when unset, opt-in consent, purchase/renewal mapping, UTMs and landing_seen to checkout metadata, webhook 200 when the engine is down)');

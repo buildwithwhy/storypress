@@ -7,10 +7,12 @@ import {markInput,initialAttempt,takeStart} from '../lib/story-start.ts'
 const turn=(text='fixture',role='user')=>({text,role})
 const draft=(...turns)=>({sample:false,turns})
 const tick=()=>new Promise(resolve=>setImmediate(resolve))
-async function sdk(tag,storage=true){
+// Analytics is opt-in: the fake browser holds an earlier "allow" unless a test asks otherwise.
+async function sdk(tag,storage=true,consent='granted:2026-12-01'){
  const calls=[],data=new Map()
  globalThis.window={growth:{track:(...args)=>calls.push(args)}}
  globalThis.document={}
+ globalThis.localStorage={getItem:()=>consent,setItem:(_,value)=>{consent=value}}
  Object.defineProperty(globalThis,'sessionStorage',{configurable:true,get(){
   if(!storage)throw Error('storage unavailable')
   return {getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v)}
@@ -78,6 +80,19 @@ test('unset configuration drops early and later starts',async()=>{
  commit(draft(markInput(turn())))
  await tick()
  assert.equal(calls.length+data.size,0)
+})
+test('a start waits for the analytics answer: sent on allow, dropped on no thanks',async()=>{
+ for(const [choice,expected] of [['granted',[['story_started','story_started']]],['denied',[]]]){
+  const {g,calls,data,commit}=await sdk('consent-'+choice,true,null)
+  g.configureGrowth('https://example.invalid/sdk.js')
+  commit(draft(markInput(turn())))
+  await tick()
+  assert.equal(calls.length+data.size,0)
+  g.setGrowthConsent(choice)
+  commit(draft(markInput(turn('later'))))
+  await tick()
+  assert.deepEqual(calls,choice==='granted'?[...expected,...expected]:expected)
+ }
 })
 test('storage denial does not duplicate retries within the page',async()=>{
  const {g,calls,commit}=await sdk('blocked',false)

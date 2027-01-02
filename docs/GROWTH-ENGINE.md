@@ -5,6 +5,11 @@ compares ad spend with what visitors actually do. This is **off by default**.
 Nothing is loaded and nothing is sent until the founder sets the environment
 variables below herself. Removing them and redeploying turns it off again.
 
+Once it is on, the browser half is **opt-in**: each visitor is asked, and no
+script is loaded, no browser event is sent and nothing is stored until they
+choose "Allow" (see [Consent](#consent)). The product works the same whatever
+they answer.
+
 ## What is sent, and when
 
 | Step | Engine stage | Where it fires | Sent by |
@@ -23,6 +28,11 @@ not itself create a start. Other explicit browser steps retain best-effort
 tab/day suppression. Counts have different units. Never infer a user conversion
 rate from these totals. Update the growth stage map first, verify both sides
 in staging and mark the reporting cutover. Keep older signup-based data separate.
+
+Every "Browser SDK" row is sent only after the visitor has allowed analytics.
+The two server rows are sent whatever the visitor answered: they come from
+verified Stripe webhooks and carry no personal data. They carry attribution
+only when the checkout carried it, which the browser adds only with consent.
 
 Money events never come from the browser. `purchase` and `renewal` are sent
 only from `POST /api/stripe-webhook`, after the Stripe signature has been
@@ -44,7 +54,7 @@ One event per webhook, sent as a JSON batch to the engine's `POST /v1/events`:
   "step": "purchase",
   "occurred_at": "Stripe's event time, ISO 8601",
   "value": { "amount_minor": 999, "currency": "USD" },
-  "attribution": { "utm_source": "...", "utm_campaign": "..." },
+  "attribution": { "utm_source": "...", "utm_campaign": "...", "landing_seen": true },
   "source": "webhook"
 }]
 ```
@@ -52,27 +62,83 @@ One event per webhook, sent as a JSON batch to the engine's `POST /v1/events`:
 - `value` is Stripe's `amount_total` (checkout) or `amount_paid` (invoice) in
   minor units, with Stripe's currency upper-cased. It is left out if Stripe
   did not report one; nothing is estimated.
-- `attribution` is included only when the checkout carried UTMs (below).
+- `attribution` is included only when the checkout carried UTMs or the
+  `landing_seen` marker (below). A money event without it is of unknown
+  origin, not organic.
 - The body is signed with HMAC-SHA256 over the exact bytes sent, in the
   header `X-Growth-Signature: sha256=<hex>`, the scheme the engine verifies.
 
 ### Attribution
 
-When the growth engine is configured, the browser remembers the landing
-page's `utm_source`, `utm_medium`, `utm_campaign`, `utm_content`, `utm_term`,
-`utm_id`, `platform` and `placement` in that tab's `sessionStorage`.
-`startCheckout` sends them with the checkout request, and the server copies
-the cleaned values into the Checkout Session's `metadata` (and, for a
+When the growth engine is configured and the visitor has allowed analytics,
+the browser remembers the landing page's `utm_source`, `utm_medium`,
+`utm_campaign`, `utm_content`, `utm_term`, `utm_id`, `platform` and
+`placement` in that tab's `sessionStorage`, together with `landing_seen:
+true`. `startCheckout` sends them with the checkout request, and the server
+copies the cleaned values into the Checkout Session's `metadata` (and, for a
 subscription, `subscription_data.metadata`, so renewal invoices keep them).
-Only those eight keys are kept: values are trimmed and capped at 200
-characters, and any value containing `@` is dropped. Without the growth
-engine the checkout request is unchanged.
+Only those eight keys and the marker are kept: values are trimmed and capped
+at 200 characters, and any value containing `@` is dropped. Stripe metadata
+holds the marker as the string `true`, and the server event sends it as the
+boolean `attribution.landing_seen`. Without the growth engine, or without
+the visitor's consent, the checkout request is unchanged.
+
+`landing_seen` separates three cases that would otherwise look alike:
+
+| The event carries | Meaning |
+| --- | --- |
+| UTMs and `landing_seen: true` | The visit came from a campaign link. |
+| `landing_seen: true` only | The landing page was observed and had no campaign link: direct or organic. |
+| No `attribution` | Unknown. The landing was not observed: the visitor had not allowed analytics at the time, allowed it on a later page, or continued in another tab. Not organic. |
+
+Before the visitor answers, the landing's UTMs are held in memory for that
+page load only. If they allow analytics on the same page load, the landing
+view and its attribution are still correct. If they answer on a later page
+load, that tab's landing stays unknown. Attribution is per tab: a sign-in
+link opened in a new tab starts with nothing (cross-tab attribution is not
+solved).
+
+### Consent
+
+Optional analytics is opt-in. `lib/growth.ts` holds the rule and
+`app/storypress.tsx` the notice.
+
+- **The notice** is shown only when `GROWTH_SDK_URL` is set and the visitor
+  has not answered. It is a strip in the page flow under the header, never
+  over the page, with two equal buttons, "Allow" and "No thanks". It goes
+  away only by choosing. The copy is in `lib/analytics-copy.ts` (en, zh, es).
+- **Before an answer:** no SDK script, no browser event, and nothing written
+  to `sessionStorage` or `localStorage`. Steps reached meanwhile are queued in
+  memory (at most ten) for that page load.
+- **Allow:** the answer is stored, the landing record is written, the SDK is
+  loaded and the queued steps are sent.
+- **No thanks:** the answer is stored and the queue is dropped. Nothing else
+  happens, on this visit or later ones.
+- **The stored answer** is the only thing kept without consent:
+  `localStorage` key `growth.consent`, holding `granted` or `denied` and the
+  date, for example `denied:2027-01-02`. No identifier.
+- **Changing it:** once answered, the footer shows "Analytics preferences"
+  beside the legal links. It reopens the same two choices and says whether
+  analytics is on. Withdrawing stops every send at once (the SDK already in
+  the page is no longer called), removes every `growth.` key from that tab's
+  `sessionStorage`, the SDK's session id included, and loads nothing on later
+  pages. Another open tab follows the new answer from its next page load.
+
+The SDK is loaded with these script-tag attributes:
+
+| Attribute | Value |
+| --- | --- |
+| `data-consent` | Always `granted`. The SDK does nothing without it, and the app adds the tag only after "Allow". |
+| `data-landing` | `true` when this page load is an entry page (`isEntryLocation`), otherwise `false`. It tells the SDK that a landing without a campaign link is direct or organic. One exception: it is `false` on an entry page when the tab's landing had a campaign link that the page URL no longer shows (the visitor opened `/pricing` or a legal page before allowing, or reloaded). The SDK reads campaign links from the URL only, so `true` there would count a campaign visit as organic. |
+| `data-view-step="landing_view"` | On an entry page: names the SDK's automatic view. |
+| `data-auto-view="false"` | On any other page: the SDK sends no view of its own. |
 
 ## Privacy
 
 - No cookies and no third-party pixels. The SDK is the engine's own
-  first-party script. It keeps a random session id, rotated daily, in
-  `sessionStorage`, and the engine stores only a salted hash of it.
+  first-party script. Once the visitor has allowed analytics it keeps a
+  random session id, rotated daily, in `sessionStorage`, and the engine
+  stores only a salted hash of it.
 - No personal data. Browser events carry only the step name. Server events
   carry only the fields shown above. Never an email, name, phone, user id,
   Stripe customer id, story content or IP. The engine also refuses any
@@ -80,10 +146,10 @@ engine the checkout request is unchanged.
 - The owner id is used on the server only to look up earlier pack grants (to
   tell a first pack from a second one). It is never sent.
 - Failure logs carry the Stripe event id and an HTTP status only.
-- **Consent:** the app has no analytics consent banner today, so there is no
-  existing consent setting for the SDK to follow. It loads whenever
-  `GROWTH_SDK_URL` is set. Review the privacy page wording, and decide
-  whether a consent step is needed, before you turn it on.
+- **Consent:** the SDK loads only after the visitor chooses "Allow" in the
+  consent notice (above). Setting `GROWTH_SDK_URL` shows the notice; it does
+  not load the SDK by itself. The privacy page does not describe optional
+  analytics yet. Review its wording before you turn this on.
 
 ## Reliability
 
@@ -109,8 +175,9 @@ store), then **redeploy**. Never commit a value.
 
 The founder sets all three herself. Nothing is sent until they are set:
 
-- No `GROWTH_SDK_URL`: no script is loaded, no browser event is sent, no UTMs
-  are stored or added to checkout, and the services payload is unchanged.
+- No `GROWTH_SDK_URL`: no consent notice is shown, no script is loaded, no
+  browser event is sent, no UTMs are stored or added to checkout, browser
+  storage is not read or written, and the services payload is unchanged.
 - No `GROWTH_INGEST_URL` or no `GROWTH_INGEST_HMAC`: the webhook makes no
   extra request and behaves exactly as before.
 
@@ -128,8 +195,10 @@ node scripts/check-growth.mjs
 
 The check re-implements the engine's signature verifier and personal-field
 rejection and runs the webhook through the bundled worker with every upstream
-mocked. It covers the signature, the purchase and renewal mapping, UTM
-metadata at checkout, dormancy while unset, and a 200 from the webhook when
-the engine is down, refusing or hanging. It does not prove a live round trip.
+mocked. It covers the signature, the purchase and renewal mapping, UTM and
+`landing_seen` metadata at checkout, dormancy while unset, consent (nothing
+loaded, sent or stored before "Allow", after "No thanks" or after a
+withdrawal), and a 200 from the webhook when the engine is down, refusing or
+hanging. It does not prove a live round trip.
 After setting the variables on a Preview deployment, make one test-mode
 purchase and confirm the event appears in the engine's report for that day.
