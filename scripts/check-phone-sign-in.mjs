@@ -164,6 +164,12 @@ assert.ok(stripeCalls.length===1,'one Stripe checkout call');
 assert.ok(!stripeCalls[0].has('customer_email'),'a phone-only owner sends no customer_email — Stripe collects one itself');
 await server.createCheckoutSession(env,PHONE_ONLY_USER.id,'buyer@example.test','payment','pack30','en','https://phone-fixture.example.test');
 assert.equal(stripeCalls[1].get('customer_email'),'buyer@example.test','an emailed owner still passes customer_email');
+assert.ok(!stripeCalls[0].has('subscription_data[metadata][userId]'),'a one-time pack checkout carries no subscription_data');
+// A phone-only subscriber's renewals and cancellations must resolve without an
+// email lookup: the subscription itself carries the owner's id.
+await server.createCheckoutSession(env,PHONE_ONLY_USER.id,'','subscription','monthly','en','https://phone-fixture.example.test');
+assert.equal(stripeCalls[2].get('subscription_data[metadata][userId]'),PHONE_ONLY_USER.id,'a subscription checkout stamps the owner id onto the subscription');
+assert.ok(!stripeCalls[2].has('customer_email'),'a phone-only subscriber sends no customer_email either');
 
 // Two standalone bundles (no splitting: the copy modules share no runtime
 // imports, only the erased Language type). Extra esbuild options (jsx, define)

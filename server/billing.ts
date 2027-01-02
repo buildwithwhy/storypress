@@ -66,6 +66,13 @@ export async function createCheckoutSession(env:Bindings,userId:string,email:str
  // it). Hosted Checkout then collects the buyer's email itself — and email
  // receipts still work, addressed to whatever the buyer enters there.
  if(email&&email.includes('@'))form.set('customer_email',email);
+ // Stamp the owner onto the subscription itself. Renewal (invoice.paid),
+ // change and cancellation events carry no session metadata, so without this
+ // resolveEventOwner falls back to an email lookup — which can never match a
+ // phone-only owner (their Supabase account has no email), silently dropping
+ // their renewals and cancellations. With it, step 2 of resolveEventOwner
+ // (subscription metadata.userId) always resolves, for every owner.
+ if(mode==='subscription')form.set('subscription_data[metadata][userId]',userId);
  const response=await fetch(`${STRIPE_API}/v1/checkout/sessions`,{method:'POST',headers:{Authorization:`Bearer ${env.STRIPE_SECRET_KEY!}`,'Content-Type':'application/x-www-form-urlencoded'},body:form.toString(),signal:AbortSignal.timeout(15000)});
  const session=await response.json().catch(()=>null) as {url?:string}|null;
  if(!response.ok||!session?.url)throw new ServiceError('Payment could not be started. Please try again shortly.',502);
